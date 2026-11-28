@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300">
+  <rect width="1200" height="300" fill="none"/>
+  <g font-family="DejaVu Sans Mono, Liberation Mono, monospace" font-size="210" font-weight="900" letter-spacing="8" text-anchor="middle">
+    <text x="600" y="225" fill="none" stroke="#e7edf6" stroke-width="5" paint-order="stroke" transform="translate(8 8)">ROVYN</text>
+    <text x="600" y="225" fill="#e7edf6" stroke="#e7edf6" stroke-width="1">ROVYN</text>
+    <text x="600" y="225" fill="none" stroke="#e7edf6" stroke-width="1.5" stroke-linejoin="miter">ROVYN</text>
+  </g>
+  <g stroke="#e7edf6" stroke-width="1" opacity=".7">
+    <path d="M75 50V245 M1125 50V245 M90 50V245 M1140 50V245"/>
+    <path d="M75 245H1125 M90 260H1140"/>
+  </g>
+</svg>
