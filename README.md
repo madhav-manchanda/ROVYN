@@ -5,15 +5,7 @@
 
 <div align="center">
 
-<pre>
-████     ███    █   █   █   █   █   █
-█   █   █   █   █   █   █   █   ██  █
-█   █   █   █   █   █    █ █    ██  █
-████    █   █   █   █     █     █ █ █
-█ █     █   █    █ █      █     █  ██
-█  █    █   █    █ █      █     █  ██
-█   █    ███      █       █     █   █
-</pre>
+<img src="assets/rovyn-wordmark.svg" alt="ROVYN" width="760" />
 
 # ROVYN
 
