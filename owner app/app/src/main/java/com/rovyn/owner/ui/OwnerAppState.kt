@@ -68,6 +68,41 @@ class OwnerAppState {
     var pairingRelayDeviceId by mutableStateOf("")
     var pairingInProgress by mutableStateOf(false)
     private var pairingClient: OwnerPairingClient? = null
+
+    fun applyPairingQr(rawValue: String) {
+        try {
+            val payload = org.json.JSONObject(rawValue)
+            require(payload.optString("type") == "rovyn-pairing" && payload.optInt("version") == 1) {
+                "This QR code is not a supported ROVYN pairing code"
+            }
+            val code = payload.optString("code")
+            val fingerprint = payload.optString("fingerprint")
+            val address = payload.optString("address").takeUnless { it == "null" }
+            val relayUrl = payload.optString("relayUrl").takeUnless { it == "null" }.orEmpty()
+            val relayId = payload.optString("relayDeviceId").takeUnless { it == "null" }.orEmpty()
+            require(code.length == 6 && code.all(Char::isDigit)) { "Pairing QR has an invalid or expired code" }
+            require(fingerprint.length == 64 && fingerprint.all { it in '0'..'9' || it.uppercaseChar() in 'A'..'F' }) {
+                "Pairing QR has an invalid Car certificate fingerprint"
+            }
+            val expiresAt = payload.optLong("expiresAtMillis", 0L)
+            require(expiresAt > System.currentTimeMillis() && expiresAt <= System.currentTimeMillis() + 3 * 60 * 1000L) {
+                "Pairing QR has expired. Generate a fresh code on the Car App."
+            }
+            require(!address.isNullOrBlank() || (relayUrl.startsWith("https://") && relayId.isNotBlank())) {
+                "Pairing QR has neither a local address nor complete relay details"
+            }
+            // Prefer the configured relay whenever the QR contains relay identity, so the
+            // Owner never tries to resolve/reach a private Car address over mobile internet.
+            pairingAddress = if (relayUrl.isNotBlank() && relayId.isNotBlank()) "" else address.orEmpty()
+            pairingCode = code
+            pairingFingerprint = fingerprint.uppercase()
+            pairingRelayServerUrl = relayUrl
+            pairingRelayDeviceId = relayId
+            feedback = "Car details scanned. Confirm the code is visible in the Car App, then pair."
+        } catch (error: Exception) {
+            feedback = error.message ?: "Could not read this ROVYN pairing QR code"
+        }
+    }
     var latestLatitude by mutableStateOf<Double?>(null)
     var latestLongitude by mutableStateOf<Double?>(null)
     var locationAccuracy by mutableStateOf<Float?>(null)
@@ -469,9 +504,15 @@ class OwnerAppState {
             return
         }
         try {
-            val response = pairingClient?.sendCommand("upsert_geofence", org.json.JSONObject()
-                .put("geofenceId", fence.id).put("name", fence.name).put("latitude", fence.latitude)
-                .put("longitude", fence.longitude).put("radiusMeters", radiusMeters).put("active", fence.active)) ?: error("Not paired")
+            val body = org.json.JSONObject().apply {
+                put("geofenceId", fence.id)
+                put("name", fence.name)
+                put("latitude", fence.latitude)
+                put("longitude", fence.longitude)
+                put("radiusMeters", radiusMeters)
+                put("active", fence.active)
+            }
+            val response = pairingClient?.sendCommand("upsert_geofence", body) ?: error("Not paired")
             if (response.optString("status") != "acknowledged") error(response.optString("error", "Rejected"))
             refreshTelemetry(silent = true)
             feedback = "Geofence radius updated"

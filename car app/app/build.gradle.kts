@@ -76,6 +76,7 @@ dependencies {
     // Location (Fused Location Provider; LocationManager fallback is in platform code)
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.google.zxing:core:3.5.4")
 
     // Embedded HTTPS API (Ktor Netty; CIO does not support the configured TLS connector)
     implementation("io.ktor:ktor-server-core-jvm:2.3.12")

@@ -104,6 +104,9 @@ import com.rovyn.owner.data.Trip
 import com.rovyn.owner.ui.theme.RovynType
 import com.rovyn.owner.ui.theme.rovynPalette
 import kotlinx.coroutines.launch
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import com.google.mlkit.vision.barcode.common.Barcode
 
 private fun ownerCoordinates(state: OwnerAppState): String? = if (state.latestLatitude != null && state.latestLongitude != null) "${state.latestLatitude},${state.latestLongitude}" else null
 
@@ -672,6 +675,11 @@ private fun ownerDistanceMeters(lat1: Double, lon1: Double, lat2: Double, lon2: 
 fun OwnerSettingsScreen(state: OwnerAppState, modifier: Modifier = Modifier) {
     val p = rovynPalette
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val scannerOptions = remember {
+        GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).enableAutoZoom().build()
+    }
+    val codeScanner = remember(context, scannerOptions) { GmsBarcodeScanning.getClient(context, scannerOptions) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -690,7 +698,20 @@ fun OwnerSettingsScreen(state: OwnerAppState, modifier: Modifier = Modifier) {
                     Spacer(Modifier.height(8.dp))
                     SecondaryAction("Revoke this Owner device", icon = Icons.Outlined.Lock, modifier = Modifier.fillMaxWidth(), onClick = { scope.launch { state.revokeTrustedDevice() } })
                 } else {
-                    Text("For nearby pairing, enter the Car App address. For remote pairing, leave that field blank and enter the relay URL and Car relay device ID from Car App → Settings → Connectivity.", style = RovynType.bodySmall, color = p.textDim)
+                    Text("Scan the temporary QR shown in Car App → Settings → Connectivity to fill these details automatically. The certificate is still verified securely during pairing.", style = RovynType.bodySmall, color = p.textDim)
+                    Spacer(Modifier.height(8.dp))
+                    SecondaryAction("Scan Car App pairing QR", icon = Icons.Outlined.Key, modifier = Modifier.fillMaxWidth()) {
+                        codeScanner.startScan()
+                            .addOnSuccessListener { barcode ->
+                                val raw = barcode.rawValue
+                                if (raw.isNullOrBlank()) state.feedback = "The scanned code was empty"
+                                else state.applyPairingQr(raw)
+                            }
+                            .addOnCanceledListener { }
+                            .addOnFailureListener { error ->
+                                state.feedback = error.localizedMessage ?: "QR scanner unavailable. Check Google Play services and try again."
+                            }
+                    }
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = state.pairingAddress,

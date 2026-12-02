@@ -2,12 +2,12 @@
 
 ## Pair the apps on private Wi-Fi
 
-1. Put both phones on the same trusted Wi-Fi network. Keep the Car App open and start tracking so Android runs its visible location foreground service and the Car API can listen.
-2. In Car App **Settings → Connectivity**, note the `https://` address, six-digit code and full SHA-256 certificate fingerprint. The code expires after three minutes. Generate a new code if it expires.
-3. In Owner App **Settings → Connectivity**, enter those three values and tap **Pair with Car App**. That is the Owner's explicit trust action. The HTTPS certificate is pinned to the fingerprint, and the Car App accepts the one-time code once.
+1. Keep the Car App open and start tracking so Android runs its visible location foreground service and the Car API can listen. For nearby pairing, put both phones on the same trusted Wi-Fi. For remote pairing, register the Car App with the public relay in **Settings → Connectivity**.
+2. In Car App **Settings → Connectivity**, show the temporary ROVYN QR code. It contains the six-digit code, current Car certificate fingerprint, and available local or relay route. The code expires after three minutes; generate a fresh code if it expires.
+3. In Owner App **Settings → Connectivity**, tap **Scan Car App pairing QR** and scan the code on the Car phone. The Owner App fills the connection fields; review them and tap **Pair with Car App** to explicitly trust the Car. The TLS certificate is still pinned automatically to the fingerprint from the QR, and the Car accepts the one-time code once.
 4. The Owner App polls the authenticated snapshot while paired. The Car App remains the source of truth. If Wi-Fi changes, use the address currently shown in Car App settings and pair again if needed.
 
-The six-digit flow is implemented; QR scanning is not. It does not request camera permission. The code is protected by a three-minute expiry and a failed-attempt lockout. The Car API is bound to the active Wi-Fi interface and uses TLS. Authenticated snapshot requests use timestamped HMAC signatures and replay-resistant nonces. Owner credentials are encrypted with Android Keystore on both devices.
+The QR is generated locally by the Car App and is valid only while its embedded three-minute pairing code is valid. QR data includes no Owner credential or private key. The Owner uses Google Play services Code Scanner, which scans on-device and does not require a ROVYN camera permission prompt; scanner availability requires Google Play services. The code is additionally protected by the Car's failed-attempt lockout and relay rate limits. The Car API uses TLS. Authenticated snapshot requests use timestamped HMAC signatures and replay-resistant nonces. Owner credentials are encrypted with Android Keystore on both devices.
 
 ## Permission prompts
 
@@ -20,7 +20,7 @@ The six-digit flow is implemented; QR scanning is not. It does not request camer
 ### Owner App
 
 - **Internet and network state:** normal install-time permissions for HTTPS pairing and snapshot refresh. No runtime dialog is needed. The Owner App does not request location, camera, microphone or contacts for the currently implemented features.
-- **Camera, location, microphone and contacts:** not requested by the implemented pairing/snapshot flow. A QR flow or owner-phone location feature would require a separate product decision and permission request before implementation.
+- **Camera, location, microphone and contacts:** ROVYN does not declare or request direct camera permission. The optional QR scan is delegated to Google Play services Code Scanner, which handles camera access and returns only the scanned text. Owner location, microphone and contacts are not needed.
 
 Permissions are not requested at app launch. Location access is requested in context when tracking starts. The Owner App only displays the vehicle phone's location and does not need the owner's location for the current feature set.
 

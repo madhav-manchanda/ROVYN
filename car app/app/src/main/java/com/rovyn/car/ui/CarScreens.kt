@@ -3,6 +3,8 @@ package com.rovyn.car.ui
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -64,11 +66,13 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -84,6 +88,31 @@ import com.rovyn.car.ui.theme.CarType
 import com.rovyn.car.ui.theme.carPalette
 import java.util.Locale
 import kotlinx.coroutines.launch
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import org.json.JSONObject
+
+private fun carPairingQr(state: CarAppState, pairing: com.rovyn.car.api.PairingDisplay): String = JSONObject().apply {
+    put("type", "rovyn-pairing")
+    put("version", 1)
+    put("code", pairing.code)
+    put("fingerprint", pairing.certificateFingerprint)
+    put("address", pairing.address ?: JSONObject.NULL)
+    put("relayUrl", state.relayServerUrl.takeIf { state.relayDeviceId != null } ?: "")
+    put("relayDeviceId", state.relayDeviceId ?: "")
+    put("expiresAtMillis", pairing.expiresAtMillis)
+}.toString()
+
+private fun createPairingQrBitmap(payload: String): Bitmap? = runCatching {
+    val hints = mapOf(EncodeHintType.MARGIN to 2, EncodeHintType.CHARACTER_SET to "UTF-8")
+    val matrix = QRCodeWriter().encode(payload, BarcodeFormat.QR_CODE, 640, 640, hints)
+    Bitmap.createBitmap(matrix.width, matrix.height, Bitmap.Config.ARGB_8888).also { bitmap ->
+        for (y in 0 until matrix.height) for (x in 0 until matrix.width) {
+            bitmap.setPixel(x, y, if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+        }
+    }
+}.getOrNull()
 
 private fun carCoordinates(state: CarAppState): String? = state.latestLocation?.let {
     String.format(Locale.US, "%.6f, %.6f", it.latitude, it.longitude)
@@ -792,6 +821,26 @@ fun CarSettingsScreen(state: CarAppState, modifier: Modifier = Modifier) {
                 ConnectivityItem("One-time pairing code", pairing?.takeIf { System.currentTimeMillis() < it.expiresAtMillis }?.code ?: "Expired", "Expires after 3 minutes", p.olive)
                 Text("TLS SHA-256 fingerprint", style = CarType.label, color = p.textDim)
                 Text(pairing?.certificateFingerprint?.chunked(4)?.joinToString(":") ?: "Unavailable", style = CarType.monoSmall, color = p.text, softWrap = true)
+                val hasPairingRoute = pairing?.address != null ||
+                    (state.relayDeviceId != null && state.relayServerUrl.startsWith("https://"))
+                if (pairing != null && hasPairingRoute && System.currentTimeMillis() < pairing.expiresAtMillis) {
+                    val qrBitmap = remember(pairing, state.relayServerUrl, state.relayDeviceId) {
+                        createPairingQrBitmap(carPairingQr(state, pairing))
+                    }
+                    if (qrBitmap != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Image(
+                            bitmap = qrBitmap.asImageBitmap(),
+                            contentDescription = "ROVYN secure pairing QR code",
+                            modifier = Modifier.size(220.dp).align(Alignment.CenterHorizontally)
+                        )
+                        Text("Scan with Owner App · valid for 3 minutes", style = CarType.bodySmall, color = p.textDim, modifier = Modifier.align(Alignment.CenterHorizontally))
+                    } else {
+                        Text("Pairing QR could not be generated", style = CarType.bodySmall, color = p.warning)
+                    }
+                } else if (pairing != null && !hasPairingRoute) {
+                    Text("Connect to Wi-Fi or register the public relay to create a pairing QR.", style = CarType.bodySmall, color = p.textDim)
+                }
                 SecondaryAction("Copy full fingerprint", icon = Icons.Outlined.ContentCopy, modifier = Modifier.fillMaxWidth()) {
                     val fingerprint = pairing?.certificateFingerprint
                     if (fingerprint.isNullOrBlank()) state.feedback = "Fingerprint is unavailable"
