@@ -78,7 +78,7 @@ class OwnerPairingClient(context: Context) {
             val endpoint = if (endpointInput.isBlank() && remoteTunnel != null) remoteTunnel.baseUrl else validateEndpoint(endpointInput)
             val code = codeInput.filter(Char::isDigit)
             require(code.length == 6) { "Enter the six-digit code shown in the Car App" }
-            val pin = normalizeFingerprint(fingerprintInput)
+            val pin = FingerprintNormalizer.normalize(fingerprintInput)
             val ownerId = prefs.getString(KEY_OWNER_ID, null) ?: java.util.UUID.randomUUID().toString()
             val keyId = java.util.UUID.randomUUID().toString()
             val ownerKey = ByteArray(32).also(SecureRandom()::nextBytes)
@@ -447,17 +447,6 @@ class OwnerPairingClient(context: Context) {
             "Enter your public HTTPS relay address"
         }
         return "https://${uri.host}${if (uri.port == -1 || uri.port == 443) "" else ":${uri.port}"}"
-    }
-
-    private fun normalizeFingerprint(value: String): String {
-        val normalized = value.trim()
-            .replace(Regex("(?i)(?:TLS\\s+)?SHA[- ]?256(?:\\s+fingerprint)?\\s*:?[\\t ]*"), "")
-            .replace(Regex("[\\s:]"), "")
-            .uppercase()
-        require(normalized.length == 64 && normalized.all { it in '0'..'9' || it in 'A'..'F' }) {
-            "Fingerprint needs 64 hexadecimal characters; found ${normalized.length} after removing spaces and colons"
-        }
-        return normalized
     }
 
     private fun hmac(key: ByteArray, input: String): String {

@@ -716,7 +716,7 @@ fun OwnerSettingsScreen(state: OwnerAppState, modifier: Modifier = Modifier) {
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         label = { Text("Car App security fingerprint") },
-                        supportingText = { Text("Paste the full SHA-256 value; spaces and colons are accepted.") }
+                        supportingText = { Text("On the Car App, tap ‘Copy full fingerprint’ and paste it here. Labelled or colon-separated SHA-256 text is also accepted.") }
                     )
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
