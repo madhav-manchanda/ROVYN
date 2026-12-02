@@ -72,7 +72,10 @@ class OwnerPairingClient(context: Context) {
         withContext(Dispatchers.IO) {
             val remoteTunnel = if (relayServerInput.isNotBlank() && relayDeviceInput.isNotBlank())
                 RelayTunnel(normalizeRelayUrl(relayServerInput), relayDeviceInput.trim(), codeInput.filter(Char::isDigit), true) else null
-            val endpoint = if (endpointInput.isBlank() && remoteTunnel != null) "https://relay-car.invalid:$REMOTE_CAR_PORT" else validateEndpoint(endpointInput)
+            // Use the real relay authority in the URL. HttpsURLConnection may resolve the URL host
+            // before asking the custom socket factory for a socket, so a synthetic .invalid host
+            // breaks before RelayTlsSocketFactory can establish the WebSocket tunnel.
+            val endpoint = if (endpointInput.isBlank() && remoteTunnel != null) remoteTunnel.baseUrl else validateEndpoint(endpointInput)
             val code = codeInput.filter(Char::isDigit)
             require(code.length == 6) { "Enter the six-digit code shown in the Car App" }
             val pin = normalizeFingerprint(fingerprintInput)
@@ -267,8 +270,9 @@ class OwnerPairingClient(context: Context) {
             if (relayBase != null && relayDeviceId != null) RelayTunnel(relayBase, relayDeviceId, ownerRelayToken(secret), false) else null
         }
         if (tunnel == null) return requestOnce(endpoint, fingerprint, method, path, body, credentials, null)
-        return runCatching { requestOnce(endpoint, fingerprint, method, path, body, credentials, tunnel) }
-            .getOrElse { requestOnce(endpoint, fingerprint, method, path, body, credentials, null) }
+        // Tunnel failures must stay failures: falling back to a direct request bypasses the
+        // intended Car tunnel and can send authenticated API traffic to the relay HTTP endpoint.
+        return requestOnce(endpoint, fingerprint, method, path, body, credentials, tunnel)
     }
 
     private fun requestOnce(
@@ -509,7 +513,6 @@ class OwnerPairingClient(context: Context) {
         private const val KEY_CACHED_SNAPSHOT = "snapshot_cache_enc"
         private const val KEY_RELAY_BASE = "relay_base"
         private const val KEY_RELAY_DEVICE_ID = "relay_device_id"
-        private const val REMOTE_CAR_PORT = 8443
         private const val CONNECT_TIMEOUT_MS = 5_000
         private const val READ_TIMEOUT_MS = 10_000
         private const val AUDIO_RATE = 16_000
