@@ -32,7 +32,15 @@ internal class RelayTlsSocketFactory(
     override fun createSocket(host: InetAddress, port: Int): Socket = wrap(host.hostAddress ?: "localhost", port)
     override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket = wrap(address.hostAddress ?: "localhost", port)
     override fun createSocket(socket: Socket, host: String, port: Int, autoClose: Boolean): Socket {
-        if (socket !is RelaySocket) return delegate.createSocket(socket, host, port, autoClose)
+        // HttpsURLConnection may create/connect a plain socket first, then ask the SSL
+        // factory to layer TLS over it. Passing that socket to the delegate bypasses our
+        // WebSocket relay and makes the peer certificate be Cloudflare's, not the Car's.
+        // Only an already-established RelaySocket is safe to layer directly. Discard the
+        // unused direct socket and build the authenticated relay tunnel for every other case.
+        if (socket !is RelaySocket) {
+            runCatching { socket.close() }
+            return wrap(host, port)
+        }
         return delegate.createSocket(socket, host, port, autoClose)
     }
 
