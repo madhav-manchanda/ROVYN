@@ -61,8 +61,8 @@ data class TripPointEntity(
 
 /**
  * Trusted owner devices. [keyId] is a public identifier sent in request headers.
- * [hmacKeyB64] is the shared HMAC secret. LIMITATION: stored in the app database, not yet wrapped
- * by Android Keystore; the database file is app-private but this is not hardware-protected.
+ * [hmacKeyB64] is an AES-GCM envelope encrypted by the non-exportable Android Keystore key in
+ * [com.rovyn.car.api.AndroidSecretVault]; the database stores ciphertext rather than the HMAC secret.
  */
 @Entity(tableName = "trusted_owners")
 data class TrustedOwnerEntity(

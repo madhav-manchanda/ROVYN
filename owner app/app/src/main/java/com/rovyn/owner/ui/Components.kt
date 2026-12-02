@@ -29,8 +29,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.CloudOff
@@ -252,9 +252,9 @@ fun CommandButton(
             Icon(icon, contentDescription = null, tint = p.accent, modifier = Modifier.size(21.dp))
         }
         Spacer(Modifier.height(10.dp))
-        Text(title, style = RovynType.bodySmall.copy(fontSize = 13.5.sp), color = p.text, textAlign = TextAlign.Center)
+        Text(title, style = RovynType.bodySmall.copy(fontSize = 14.sp), color = p.text, textAlign = TextAlign.Center)
         Spacer(Modifier.height(2.dp))
-        Text(caption, style = RovynType.label.copy(fontSize = 11.sp), color = p.textDim, textAlign = TextAlign.Center)
+        Text(caption, style = RovynType.label.copy(fontSize = 12.sp), color = p.textDim, textAlign = TextAlign.Center)
     }
 }
 
@@ -279,7 +279,7 @@ fun MetricTile(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(label, style = RovynType.label.copy(fontSize = 11.sp), color = p.textDim, maxLines = 1)
+            Text(label, style = RovynType.label.copy(fontSize = 12.sp), color = p.textDim, maxLines = 1)
             if (icon != null) {
                 Icon(icon, contentDescription = null, tint = p.textDim, modifier = Modifier.size(14.dp))
             }
@@ -289,7 +289,7 @@ fun MetricTile(
             Text(value, style = RovynType.mono, color = valueColor, maxLines = 1)
             if (unit.isNotBlank()) {
                 Spacer(Modifier.width(4.dp))
-                Text(unit, style = RovynType.monoSmall.copy(fontSize = 11.sp), color = p.textDim)
+                Text(unit, style = RovynType.monoSmall.copy(fontSize = 12.sp), color = p.textDim)
             }
         }
     }
@@ -384,7 +384,7 @@ fun ToggleRow(
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = RovynType.bodySmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = p.text)
-            Text(description, style = RovynType.bodySmall.copy(fontSize = 11.5.sp), color = p.textDim)
+            Text(description, style = RovynType.bodySmall.copy(fontSize = 12.5.sp), color = p.textDim)
         }
         Spacer(Modifier.width(12.dp))
         RovynSwitch(checked = checked, onCheckedChange = onCheckedChange)
@@ -407,7 +407,7 @@ fun TopBar(
     ) {
         if (onBack != null) {
             IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
-                Icon(Icons.Outlined.ArrowBack, contentDescription = "Back", tint = p.text)
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = p.text)
             }
             Spacer(Modifier.width(4.dp))
         }
@@ -449,7 +449,7 @@ fun BottomNav(
                     selected = index == selectedIndex,
                     onClick = { onSelect(index) },
                     icon = { Icon(item.icon, contentDescription = item.label, modifier = Modifier.size(22.dp)) },
-                    label = { Text(item.label, style = RovynType.label.copy(fontSize = 11.sp)) },
+                    label = { Text(item.label, style = RovynType.label.copy(fontSize = 12.sp)) },
                     alwaysShowLabel = true,
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = p.accent,
@@ -556,7 +556,7 @@ fun MeterRing(
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(value, style = RovynType.mono, color = p.text)
-            Text(label, style = RovynType.label.copy(fontSize = 11.sp), color = p.textDim)
+            Text(label, style = RovynType.label.copy(fontSize = 12.sp), color = p.textDim)
         }
     }
 }
@@ -591,7 +591,7 @@ fun BarChart(
             labels.forEachIndexed { index, label ->
                 Text(
                     label,
-                    style = RovynType.label.copy(fontSize = 11.sp),
+                    style = RovynType.label.copy(fontSize = 12.sp),
                     color = if (index == highlightIndex) p.accent else p.textDim
                 )
             }
@@ -702,7 +702,7 @@ fun OfflineBanner(onDismiss: (() -> Unit)? = null, modifier: Modifier = Modifier
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text("No vehicle connection", style = RovynType.bodySmall, color = p.text)
-            Text("Showing the last saved vehicle data when available. Check the update time before relying on it.", style = RovynType.bodySmall.copy(fontSize = 11.5.sp), color = p.textDim)
+            Text("Showing the last saved vehicle data when available. Check the update time before relying on it.", style = RovynType.bodySmall.copy(fontSize = 12.5.sp), color = p.textDim)
         }
         if (onDismiss != null) {
             IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
@@ -760,7 +760,7 @@ fun ChevronRow(
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = RovynType.bodySmall, color = p.text)
-            Text(subtitle, style = RovynType.bodySmall.copy(fontSize = 11.5.sp), color = p.textDim)
+            Text(subtitle, style = RovynType.bodySmall.copy(fontSize = 12.5.sp), color = p.textDim)
         }
         Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = p.olive, modifier = Modifier.size(18.dp))
     }
@@ -778,6 +778,6 @@ fun ArrowText(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) 
     ) {
         Text(text, style = RovynType.label, color = p.accent)
         Spacer(Modifier.width(4.dp))
-        Icon(Icons.Outlined.ArrowForward, contentDescription = null, tint = p.accent, modifier = Modifier.size(14.dp))
+        Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, tint = p.accent, modifier = Modifier.size(14.dp))
     }
 }

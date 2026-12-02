@@ -124,9 +124,8 @@ class CarApiServer(context: Context) {
                         val canonical = RequestAuth.canonical("GET", "/v1/snapshot", timestamp, nonce, ByteArray(0))
                         val key = runCatching { AndroidSecretVault.decrypt(owner.hmacKeyB64) }.getOrNull()
                         val valid = signedAt != null && kotlin.math.abs(now - signedAt) <= RequestAuth.MAX_SKEW_MILLIS &&
-                            nonce.length in 16..128 && nonceCache.accept(nonce, now) && key != null &&
-                            RequestAuth.verify(key, canonical, signature)
-                        if (!valid) {
+                            nonce.length in 16..128 && key != null && RequestAuth.verify(key, canonical, signature)
+                        if (!valid || !nonceCache.accept(nonce, now)) {
                             call.respondText("{\"error\":\"authentication failed\"}", ContentType.Application.Json, HttpStatusCode.Unauthorized)
                             return@get
                         }
@@ -161,9 +160,9 @@ class CarApiServer(context: Context) {
                         val signedAt = timestamp.toLongOrNull()
                         val key = runCatching { AndroidSecretVault.decrypt(owner.hmacKeyB64) }.getOrNull()
                         val valid = signedAt != null && kotlin.math.abs(now - signedAt) <= RequestAuth.MAX_SKEW_MILLIS &&
-                            nonce.length in 16..128 && nonceCache.accept(nonce, now) && key != null &&
+                            nonce.length in 16..128 && key != null &&
                             RequestAuth.verify(key, RequestAuth.canonical("GET", path, timestamp, nonce, ByteArray(0)), signature)
-                        if (!valid) {
+                        if (!valid || !nonceCache.accept(nonce, now)) {
                             call.respondText("{\"error\":\"authentication failed\"}", ContentType.Application.Json, HttpStatusCode.Unauthorized)
                             return@get
                         }
@@ -389,8 +388,9 @@ class CarApiServer(context: Context) {
         val now = System.currentTimeMillis()
         val signedAt = timestamp.toLongOrNull() ?: return false
         val key = runCatching { AndroidSecretVault.decrypt(owner.hmacKeyB64) }.getOrNull() ?: return false
-        return kotlin.math.abs(now - signedAt) <= RequestAuth.MAX_SKEW_MILLIS && nonce.length in 16..128 && nonceCache.accept(nonce, now) &&
+        val valid = kotlin.math.abs(now - signedAt) <= RequestAuth.MAX_SKEW_MILLIS && nonce.length in 16..128 &&
             RequestAuth.verify(key, RequestAuth.canonical(method, path, timestamp, nonce, body), signature)
+        return valid && nonceCache.accept(nonce, now)
     }
 
     private fun snapshotJson(point: com.rovyn.car.data.db.LocationPointEntity?, trips: List<com.rovyn.car.data.db.TripEntity>, tripSpeeds: Map<Long, Double?>, health: DeviceHealth,

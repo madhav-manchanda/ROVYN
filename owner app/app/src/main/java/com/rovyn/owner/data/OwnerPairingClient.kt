@@ -55,7 +55,7 @@ data class OwnerVehicleSnapshot(
     val currentSpeedMps: Double? = null
 )
 
-/** Pairing and snapshot client. It accepts only private-LAN HTTPS endpoints and pins the certificate fingerprint. */
+/** Pairing and snapshot client for pinned Car TLS connections over LAN or the configured relay. */
 class OwnerPairingClient(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences("rovyn_owner_connection", Context.MODE_PRIVATE)
@@ -249,6 +249,7 @@ class OwnerPairingClient(context: Context) {
     }
 
     fun disconnect() {
+        stopAudio()
         val edit = prefs.edit().remove(KEY_ENDPOINT).remove(KEY_PIN).remove(KEY_KEY_ID).remove(KEY_SECRET).remove(KEY_CACHED_SNAPSHOT)
             .remove(KEY_RELAY_BASE).remove(KEY_RELAY_DEVICE_ID).putBoolean(KEY_PAIRED, false)
         prefs.all.keys.filter { it.startsWith("route_cache_") }.forEach(edit::remove)

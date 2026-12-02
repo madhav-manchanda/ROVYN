@@ -64,7 +64,7 @@ import androidx.compose.material.icons.outlined.Thermostat
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material.icons.outlined.Vibration
-import androidx.compose.material.icons.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.AlertDialog
@@ -107,6 +107,25 @@ import kotlinx.coroutines.launch
 
 private fun ownerCoordinates(state: OwnerAppState): String? = if (state.latestLatitude != null && state.latestLongitude != null) "${state.latestLatitude},${state.latestLongitude}" else null
 
+private fun OwnerAppState.locationStatus(nowMillis: Long = System.currentTimeMillis()): Pair<String, Boolean> {
+    val fixTime = locationTimeMillis ?: return "No vehicle location" to false
+    val ageMillis = (nowMillis - fixTime).coerceAtLeast(0L)
+    val ageSeconds = ageMillis / 1_000L
+    val age = when {
+        ageSeconds < 60 -> "${ageSeconds}s ago"
+        ageSeconds < 3_600 -> "${ageSeconds / 60}m ago"
+        ageSeconds < 86_400 -> "${ageSeconds / 3_600}h ago"
+        else -> "${ageSeconds / 86_400}d ago"
+    }
+    val live = connected && ageMillis < 30_000L
+    return when {
+        live -> "Live location" to true
+        ageMillis < 30_000L -> "Last fix · just now" to false
+        ageMillis < 300_000L -> "Delayed · $age" to false
+        else -> "Stale · $age" to false
+    }
+}
+
 @Composable
 fun OwnerHomeScreen(
     state: OwnerAppState,
@@ -118,6 +137,7 @@ fun OwnerHomeScreen(
     val recentTrip = state.trips.firstOrNull()
     val battery = state.healthItems.firstOrNull { it.title.contains("battery", ignoreCase = true) }
     val speedIsFresh = state.connected && state.locationTimeMillis?.let { System.currentTimeMillis() - it in 0..30_000L } == true
+    val (locationLabel, liveLocation) = state.locationStatus()
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -169,7 +189,7 @@ fun OwnerHomeScreen(
                         state.audioRequesting -> "Waiting for in-car approval…"
                         else -> "Hear live sound"
                     },
-                    icon = Icons.Outlined.VolumeOff,
+                    icon = Icons.AutoMirrored.Outlined.VolumeOff,
                     enabled = state.paired && (!state.audioRequesting || state.audioSessionId != null)
                 ) {
                     if (state.audioSessionId != null) scope.launch { state.stopLiveAudio() }
@@ -183,12 +203,13 @@ fun OwnerHomeScreen(
                 Box(Modifier.fillMaxWidth().height(250.dp)) {
                     StylizedMap(Modifier.fillMaxSize(), latitude = state.latestLatitude, longitude = state.latestLongitude)
                     StatusPill(
-                        if (state.locationTimeMillis == null) "No location yet" else "Last fix · ${state.lastSyncSeconds}s ago",
+                        locationLabel,
                         modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
-                        live = state.connected && state.lastSyncSeconds < 30,
+                        live = liveLocation,
                         container = p.card.copy(alpha = 0.94f)
                     )
                     androidx.compose.material3.IconButton(
+                        enabled = !state.refreshing && !state.locationRefreshInProgress,
                         onClick = { if (!state.refreshing) scope.launch { state.refreshVehicleLocation() } },
                         modifier = Modifier.align(Alignment.TopEnd).padding(10.dp).background(p.card.copy(alpha = 0.94f), CircleShape)
                     ) { Icon(Icons.Outlined.Refresh, contentDescription = "Refresh vehicle data", tint = p.forest) }
@@ -227,6 +248,7 @@ fun OwnerMapScreen(state: OwnerAppState, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val coords = ownerCoordinates(state)
+    val (locationLabel, liveLocation) = state.locationStatus()
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -238,12 +260,13 @@ fun OwnerMapScreen(state: OwnerAppState, modifier: Modifier = Modifier) {
                 Box(Modifier.fillMaxWidth().height(390.dp)) {
                     StylizedMap(Modifier.fillMaxSize(), latitude = state.latestLatitude, longitude = state.latestLongitude)
                     StatusPill(
-                        if (state.locationTimeMillis == null) "No vehicle location" else "Updated ${state.lastSyncSeconds}s ago",
+                        locationLabel,
                         modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
-                        live = state.connected && state.lastSyncSeconds < 30,
+                        live = liveLocation,
                         container = p.card.copy(alpha = 0.94f)
                     )
                     androidx.compose.material3.IconButton(
+                        enabled = !state.refreshing && !state.locationRefreshInProgress,
                         onClick = { if (!state.refreshing) scope.launch { state.refreshVehicleLocation() } },
                         modifier = Modifier.align(Alignment.TopEnd).padding(10.dp).background(p.card.copy(alpha = 0.94f), CircleShape)
                     ) { Icon(Icons.Outlined.Refresh, contentDescription = "Refresh vehicle data", tint = p.forest) }
@@ -516,7 +539,7 @@ private fun SpeedMetric(title: String, value: String, detail: String, modifier: 
         Spacer(Modifier.height(5.dp))
         Text(value, style = RovynType.label, color = p.text)
         Spacer(Modifier.height(3.dp))
-        Text(detail, style = RovynType.label.copy(fontSize = 11.sp), color = p.textDim)
+        Text(detail, style = RovynType.label.copy(fontSize = 12.sp), color = p.textDim)
     }
 }
 @Composable
@@ -562,7 +585,7 @@ fun OwnerTripDetailScreen(
 
         item {
             RovynCard {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Distance", style = RovynType.bodySmall, color = p.textDim)
                         Text(state.distanceLabel(trip.distanceKm), style = RovynType.monoLarge, color = p.text)
@@ -571,10 +594,11 @@ fun OwnerTripDetailScreen(
                         Text("Duration", style = RovynType.bodySmall, color = p.textDim)
                         Text("${trip.durationMinutes} min", style = RovynType.monoLarge, color = p.text)
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Avg speed", style = RovynType.bodySmall, color = p.textDim)
-                        Text(state.speedLabel(trip.avgSpeed), style = RovynType.monoLarge, color = p.text)
-                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Column {
+                    Text("Average speed", style = RovynType.bodySmall, color = p.textDim)
+                    Text(state.speedLabel(trip.avgSpeed), style = RovynType.monoLarge, color = p.text)
                 }
             }
         }
@@ -659,7 +683,7 @@ fun OwnerSettingsScreen(state: OwnerAppState, modifier: Modifier = Modifier) {
                 DetailRow(
                     "Status",
                     state.connectionLabel,
-                    if (state.connected) "Updated ${state.lastSyncSeconds}s ago" else state.connectionError ?: "Both phones need the same Wi-Fi network"
+                    if (state.connected) "Updated ${state.lastSyncSeconds}s ago" else state.connectionError ?: "Check that the Car App is running and reachable"
                 )
                 if (state.paired) {
                     SecondaryAction("Disconnect vehicle", icon = Icons.Outlined.PowerSettingsNew, modifier = Modifier.fillMaxWidth(), onClick = state::disconnectCar)
@@ -676,6 +700,7 @@ fun OwnerSettingsScreen(state: OwnerAppState, modifier: Modifier = Modifier) {
                         label = { Text("Car App address") },
                         placeholder = { Text("https://192.168.1.20:8443") }
                     )
+                    Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = state.pairingCode,
                         onValueChange = { state.pairingCode = it.filter(Char::isDigit).take(6) },
@@ -684,6 +709,7 @@ fun OwnerSettingsScreen(state: OwnerAppState, modifier: Modifier = Modifier) {
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         label = { Text("Six-digit code") }
                     )
+                    Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = state.pairingFingerprint,
                         onValueChange = { state.pairingFingerprint = it.take(256) },
@@ -692,6 +718,7 @@ fun OwnerSettingsScreen(state: OwnerAppState, modifier: Modifier = Modifier) {
                         label = { Text("Car App security fingerprint") },
                         supportingText = { Text("Paste the full SHA-256 value; spaces and colons are accepted.") }
                     )
+                    Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = state.pairingRelayServerUrl,
                         onValueChange = { state.pairingRelayServerUrl = it.take(200) },
@@ -700,6 +727,7 @@ fun OwnerSettingsScreen(state: OwnerAppState, modifier: Modifier = Modifier) {
                         label = { Text("Relay server HTTPS address (remote pairing)") },
                         placeholder = { Text("https://relay.your-domain.com") }
                     )
+                    Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = state.pairingRelayDeviceId,
                         onValueChange = { state.pairingRelayDeviceId = it.take(80) },
@@ -725,7 +753,7 @@ fun OwnerSettingsScreen(state: OwnerAppState, modifier: Modifier = Modifier) {
                     listOf("Parked", "Driving", "Low power").forEach { profile ->
                         ChoicePill(profile, state.trackingProfile == profile, onClick = {
                             scope.launch { state.changeTrackingProfile(profile) }
-                        })
+                        }, enabled = !state.commandInProgress)
                     }
                 }
                 DetailRow("Command status", state.commandLabel, "Authenticated response from Car App")
@@ -784,7 +812,6 @@ private fun TripCard(
             }
             Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = p.olive, modifier = Modifier.padding(top = 2.dp))
         }
-        Spacer(Modifier.height(10.dp))
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MiniStat("Distance", state.distanceLabel(trip.distanceKm), Modifier.weight(1f))
@@ -812,7 +839,7 @@ private fun GeofenceCard(
                     Text(fence.name, style = RovynType.bodySmall, color = p.text)
                 }
                 Spacer(Modifier.height(3.dp))
-                Text(fence.detail, style = RovynType.bodySmall.copy(fontSize = 11.5.sp), color = p.textDim)
+                Text(fence.detail, style = RovynType.bodySmall.copy(fontSize = 12.5.sp), color = p.textDim)
             }
             Spacer(Modifier.width(12.dp))
             RovynSwitch(checked = fence.active, onCheckedChange = onCheckedChange)
@@ -861,7 +888,7 @@ private fun SecurityEventRow(
                 )
             }
             Spacer(Modifier.height(3.dp))
-            Text(event.detail, style = RovynType.bodySmall.copy(fontSize = 11.5.sp), color = p.textDim)
+            Text(event.detail, style = RovynType.bodySmall.copy(fontSize = 12.5.sp), color = p.textDim)
             Spacer(Modifier.height(3.dp))
             Text(event.timestamp, style = RovynType.label, color = p.olive)
         }
@@ -887,7 +914,7 @@ private fun HealthRow(item: HealthItem) {
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(item.title, style = RovynType.bodySmall, color = p.text)
-            Text(item.subtitle, style = RovynType.bodySmall.copy(fontSize = 11.5.sp), color = p.textDim)
+            Text(item.subtitle, style = RovynType.bodySmall.copy(fontSize = 12.5.sp), color = p.textDim)
             Text(item.note, style = RovynType.label, color = p.olive)
         }
         Spacer(Modifier.width(8.dp))
@@ -910,7 +937,7 @@ private fun DirectiveRow(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = RovynType.bodySmall, color = p.text)
-            Text(detail, style = RovynType.bodySmall.copy(fontSize = 11.5.sp), color = p.textDim)
+            Text(detail, style = RovynType.bodySmall.copy(fontSize = 12.5.sp), color = p.textDim)
         }
         Spacer(Modifier.width(10.dp))
         Box(
@@ -955,7 +982,7 @@ private fun TimelinePoint(
                 Spacer(Modifier.width(8.dp))
                 Text(time, style = RovynType.label, color = if (highlight) p.copper else p.textDim)
             }
-            Text(detail, style = RovynType.bodySmall.copy(fontSize = 11.5.sp), color = p.textDim)
+            Text(detail, style = RovynType.bodySmall.copy(fontSize = 12.5.sp), color = p.textDim)
         }
     }
 }
@@ -969,7 +996,7 @@ private fun MiniStat(
 ) {
     val p = rovynPalette
     Column(modifier = modifier) {
-        Text(label, style = RovynType.label.copy(fontSize = 11.sp), color = p.textDim, maxLines = 1)
+        Text(label, style = RovynType.label.copy(fontSize = 12.sp), color = p.textDim, maxLines = 1)
         Spacer(Modifier.height(2.dp))
         Text(value, style = RovynType.monoSmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -988,9 +1015,9 @@ private fun DetailRow(
         verticalAlignment = Alignment.Top
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(label, style = RovynType.label.copy(fontSize = 11.sp), color = p.textDim)
+            Text(label, style = RovynType.label.copy(fontSize = 12.sp), color = p.textDim)
             Spacer(Modifier.height(2.dp))
-            Text(note, style = RovynType.bodySmall.copy(fontSize = 11.5.sp), color = p.textDim)
+            Text(note, style = RovynType.bodySmall.copy(fontSize = 12.5.sp), color = p.textDim)
         }
         Spacer(Modifier.width(10.dp))
         Text(value, style = RovynType.monoSmall, color = valueColor, textAlign = TextAlign.End)
@@ -1002,19 +1029,20 @@ private fun ChoicePill(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     val p = rovynPalette
     Text(
         text = label,
         style = RovynType.bodySmall,
-        color = if (selected) p.onForest else p.textDim,
+        color = if (selected && enabled) p.onForest else p.textDim,
         maxLines = 1,
         modifier = modifier
             .clip(RoundedCornerShape(999.dp))
             .background(if (selected) p.forest else p.card)
             .border(1.dp, if (selected) p.forest else p.divider, RoundedCornerShape(999.dp))
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp)
     )
 }

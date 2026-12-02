@@ -43,6 +43,8 @@ class OwnerAppState {
     var useMetric by mutableStateOf(true)
     var lastSyncSeconds by mutableIntStateOf(0)
     var refreshing by mutableStateOf(false)
+    var commandInProgress by mutableStateOf(false)
+    var locationRefreshInProgress by mutableStateOf(false)
     var commandState by mutableStateOf(CommandState.Ready)
     var commandLabel by mutableStateOf("Ready")
     var feedback by mutableStateOf<String?>(null)
@@ -224,7 +226,8 @@ class OwnerAppState {
     }
 
     suspend fun changeTrackingProfile(profile: String) {
-        if (refreshing || !paired) return
+        if (refreshing || commandInProgress || !paired) return
+        commandInProgress = true
         commandState = CommandState.Executing
         commandLabel = "Waiting for Car App acknowledgement"
         try {
@@ -238,11 +241,13 @@ class OwnerAppState {
             commandState = CommandState.Failed
             commandLabel = "Not confirmed"
             feedback = "Tracking profile was not confirmed: ${error.message ?: "connection failed"}"
-        }
+        } finally { commandInProgress = false }
     }
 
     suspend fun refreshVehicleLocation() {
-        if (refreshing || !paired) { feedback = "Pair with the Car App before requesting a location refresh"; return }
+        if (!paired) { feedback = "Pair with the Car App before requesting a location refresh"; return }
+        if (refreshing || locationRefreshInProgress) return
+        locationRefreshInProgress = true
         commandState = CommandState.Executing
         commandLabel = "Requesting a fresh location fix"
         try {
@@ -256,7 +261,7 @@ class OwnerAppState {
             commandState = CommandState.Failed
             commandLabel = "Not confirmed"
             feedback = "Location refresh was not confirmed: ${error.message ?: "connection failed"}"
-        }
+        } finally { locationRefreshInProgress = false }
     }
 
     suspend fun hearLiveAudio() {
@@ -365,12 +370,23 @@ class OwnerAppState {
         connectionError = null
         trips = emptyList()
         securityEvents = emptyList()
+        geofences = emptyList()
         healthItems = emptyList()
         latestLatitude = null
         latestLongitude = null
         locationAccuracy = null
         locationTimeMillis = null
         currentSpeedMps = null
+        selectedTrip = null
+        selectedTripRoute = emptyList()
+        selectedTripSamples = emptyList()
+        routePlaybackIndex = 0
+        trackingProfile = "Unavailable"
+        automaticTripDetection = false
+        audioMonitoring = false
+        audioSessionId = null
+        audioRequesting = false
+        audioStatusLabel = "Live audio is off"
         lastPing = "Vehicle not paired"
         feedback = "Vehicle disconnected and local pairing credentials removed"
     }

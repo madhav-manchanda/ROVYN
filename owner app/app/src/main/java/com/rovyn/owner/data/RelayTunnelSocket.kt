@@ -29,14 +29,14 @@ internal class RelayTlsSocketFactory(
     override fun createSocket(): Socket = wrap()
     override fun createSocket(host: String, port: Int): Socket = wrap(host, port)
     override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket = wrap(host, port)
-    override fun createSocket(host: InetAddress, port: Int): Socket = wrap(host.hostAddress, port)
-    override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket = wrap(address.hostAddress, port)
+    override fun createSocket(host: InetAddress, port: Int): Socket = wrap(host.hostAddress ?: "localhost", port)
+    override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket = wrap(address.hostAddress ?: "localhost", port)
     override fun createSocket(socket: Socket, host: String, port: Int, autoClose: Boolean): Socket {
         if (socket !is RelaySocket) return delegate.createSocket(socket, host, port, autoClose)
         return delegate.createSocket(socket, host, port, autoClose)
     }
 
-    private fun wrap(host: String = "relay-car.invalid", port: Int = 8443): Socket {
+    private fun wrap(host: String = "localhost", port: Int = 8443): Socket {
         val relaySocket = RelaySocket(relay)
         relaySocket.connect(java.net.InetSocketAddress(host, port), 10_000)
         return delegate.createSocket(relaySocket, host, port, true)
