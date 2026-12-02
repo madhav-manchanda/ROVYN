@@ -179,9 +179,11 @@ class CarRelayClient(context: Context) {
     private fun closeTunnel() { runCatching { tunnel?.close() }; tunnel = null }
 
     private fun normalizeServer(input: String): String {
-        val value = if (input.startsWith("https://") || input.startsWith("http://")) input else "https://$input"
+        val cleaned = input.trim().removeSurrounding("<", ">")
+            .filterNot { it.isWhitespace() || it == '\u200B' || it == '\uFEFF' }
+        val value = if (cleaned.startsWith("https://", true) || cleaned.startsWith("http://", true)) cleaned else "https://$cleaned"
         val uri = URI(value)
-        require(uri.scheme == "https" && uri.host != null && uri.userInfo == null && uri.path.orEmpty().isEmpty() && uri.query == null) {
+        require(uri.scheme == "https" && uri.host != null && uri.userInfo == null && uri.path.orEmpty().all { it == '/' } && uri.query == null && uri.fragment == null) {
             "Enter the public HTTPS URL of your ROVYN relay"
         }
         return "https://${uri.host}${if (uri.port == -1 || uri.port == 443) "" else ":${uri.port}"}"

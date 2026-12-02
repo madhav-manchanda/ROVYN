@@ -434,9 +434,11 @@ class OwnerPairingClient(context: Context) {
     }
 
     private fun normalizeRelayUrl(input: String): String {
-        val normalized = if (input.startsWith("https://", true)) input else "https://$input"
+        val cleaned = input.trim().removeSurrounding("<", ">")
+            .filterNot { it.isWhitespace() || it == '\u200B' || it == '\uFEFF' }
+        val normalized = if (cleaned.startsWith("https://", true)) cleaned else "https://$cleaned"
         val uri = URI(normalized)
-        require(uri.scheme == "https" && uri.host != null && uri.userInfo == null && uri.path.orEmpty().isEmpty() && uri.query == null) {
+        require(uri.scheme == "https" && uri.host != null && uri.userInfo == null && uri.path.orEmpty().all { it == '/' } && uri.query == null && uri.fragment == null) {
             "Enter your public HTTPS relay address"
         }
         return "https://${uri.host}${if (uri.port == -1 || uri.port == 443) "" else ":${uri.port}"}"
