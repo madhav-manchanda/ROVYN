@@ -82,8 +82,8 @@ class LocationTrackingService : Service() {
             return
         }
         audioSessionId = sessionId
-        if (android.os.Build.VERSION.SDK_INT >= 29) {
-            startForeground(NOTIFICATION_ID, buildNotification(true), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION_ID, buildNotification(true), audioForegroundServiceType())
         } else startForeground(NOTIFICATION_ID, buildNotification(true))
         audioJob?.cancel()
         audioJob = scope.launch {
@@ -237,11 +237,17 @@ class LocationTrackingService : Service() {
     }
 
     private fun updateForeground(audioActive: Boolean) {
-        if (android.os.Build.VERSION.SDK_INT >= 29) {
-            val type = if (audioActive) android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                else android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            val type = if (audioActive) audioForegroundServiceType() else android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
             startForeground(NOTIFICATION_ID, buildNotification(audioActive), type)
         } else startForeground(NOTIFICATION_ID, buildNotification(audioActive))
+    }
+
+    private fun audioForegroundServiceType(): Int {
+        val location = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            location or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        } else location
     }
 
     companion object {

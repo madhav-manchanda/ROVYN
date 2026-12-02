@@ -746,11 +746,10 @@ fun CarSettingsScreen(state: CarAppState, modifier: Modifier = Modifier) {
 
         item {
             SettingsCard("Background tracking") {
-                val unrestricted = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M ||
-                    context.getSystemService(android.os.PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true
+                val unrestricted = context.getSystemService(android.os.PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true
                 ConnectivityItem("Screen-off operation", if (state.trackingActive) "Foreground service running" else "Tracking stopped", "Tracking continues with its visible Android notification while enabled", if (state.trackingActive) p.olive else p.textDim)
                 ConnectivityItem("Battery restrictions", if (unrestricted) "Unrestricted" else "May be optimized", "Android and Samsung may delay or stop background work when restricted", if (unrestricted) p.olive else p.warning)
-                if (!unrestricted && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                if (!unrestricted) {
                     SecondaryAction("Allow background tracking", icon = Icons.Outlined.BatteryChargingFull, modifier = Modifier.fillMaxWidth()) {
                         runCatching {
                             context.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,

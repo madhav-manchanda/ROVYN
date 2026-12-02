@@ -1,7 +1,10 @@
 package com.rovyn.car.platform
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.location.Location
+import androidx.core.content.ContextCompat
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
@@ -13,7 +16,9 @@ import kotlin.coroutines.resume
 
 /** Requests one current Android location fix and persists it before reporting success. */
 suspend fun refreshLocationOnce(context: Context): LocationSample {
-    require(LocationTrackingService.hasLocationPermission(context)) { "Location permission is required" }
+    val permissionGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    check(permissionGranted) { "Location permission is required" }
     val token = CancellationTokenSource()
     val location = withTimeout(20_000L) {
         suspendCancellableCoroutine<Location> { continuation ->
