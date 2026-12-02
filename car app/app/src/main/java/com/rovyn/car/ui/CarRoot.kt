@@ -1,6 +1,7 @@
 package com.rovyn.car.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
@@ -19,6 +20,7 @@ import android.Manifest
 import android.os.Build
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import com.rovyn.car.data.CarTab
 import com.rovyn.car.ui.theme.carPalette
 import com.rovyn.car.RovynServiceLocator
@@ -38,18 +40,24 @@ fun CarRoot(state: CarAppState, modifier: Modifier = Modifier) {
     var startAfterPermission by remember { mutableStateOf(false) }
     var startAfterLaunchPrompt by remember { mutableStateOf(false) }
     var approveAudioAfterPermission by remember { mutableStateOf<String?>(null) }
+    var rememberAudioConsentAfterPermission by remember { mutableStateOf(false) }
     val services = remember(context) { RovynServiceLocator.get(context) }
     val microphonePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val session = approveAudioAfterPermission
         approveAudioAfterPermission = null
-        if (granted && session != null && services.api.approveAudio(session)) {
-            context.startService(android.content.Intent(context, LocationTrackingService::class.java).setAction(LocationTrackingService.ACTION_AUDIO_START).putExtra(LocationTrackingService.EXTRA_AUDIO_SESSION, session))
-            state.audioConsent = services.api.audioRequest.value
+        val request = state.audioConsent?.takeIf { it.sessionId == session }
+        if (granted && session != null && request != null) {
+            if (rememberAudioConsentAfterPermission) state.rememberAudioConsent(request.ownerId, request.ownerName)
+            if (services.api.approveAudio(session)) {
+                context.startService(android.content.Intent(context, LocationTrackingService::class.java).setAction(LocationTrackingService.ACTION_AUDIO_START).putExtra(LocationTrackingService.EXTRA_AUDIO_SESSION, session))
+                state.audioConsent = services.api.audioRequest.value
+            }
         } else if (session != null) {
             services.api.declineAudio(session)
             state.audioConsent = services.api.audioRequest.value
             state.feedback = "Microphone permission was not granted; live audio was not started"
         }
+        rememberAudioConsentAfterPermission = false
     }
     val locationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true || result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
@@ -115,7 +123,11 @@ fun CarRoot(state: CarAppState, modifier: Modifier = Modifier) {
         launch { services.security.observeFences().collect { state.geofences = it } }
         launch { services.api.pairingDisplay.collect { state.pairingDisplay = it } }
         launch { services.api.audioRequest.collect { state.audioConsent = it } }
-        launch { services.trustedOwners.observeActive().collect { state.trustedOwnerCount = it.size } }
+        launch { services.trustedOwners.observeActive().collect { owners ->
+            state.trustedOwnerCount = owners.size
+            val allowed = services.api.audioAllowedOwnerIds()
+            state.audioAllowedOwners = owners.filter { it.ownerId in allowed }.map { it.ownerId to it.displayName }
+        } }
         while (true) {
             delay(1000)
             if (state.latestLocation != null && state.lastSyncSeconds < 86400) {
@@ -188,6 +200,20 @@ fun CarRoot(state: CarAppState, modifier: Modifier = Modifier) {
         val request = state.audioConsent?.takeIf { it.status in setOf("pending_approval", "active") }
         if (request != null) {
             val activeAudio = request.status == "active"
+            val savedConsent = state.audioAllowedOwners.any { it.first == request.ownerId } || request.ownerId in services.api.audioAllowedOwnerIds()
+            fun startAudioWithConsent(alwaysAllow: Boolean) {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    if (alwaysAllow) state.rememberAudioConsent(request.ownerId, request.ownerName)
+                    if (services.api.approveAudio(request.sessionId)) {
+                        context.startService(android.content.Intent(context, LocationTrackingService::class.java).setAction(LocationTrackingService.ACTION_AUDIO_START).putExtra(LocationTrackingService.EXTRA_AUDIO_SESSION, request.sessionId))
+                        state.audioConsent = services.api.audioRequest.value
+                    }
+                } else {
+                    approveAudioAfterPermission = request.sessionId
+                    rememberAudioConsentAfterPermission = alwaysAllow
+                    microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            }
             val stopLocalAudio = {
                 if (activeAudio) {
                     services.api.stopAudio(request.sessionId)
@@ -198,19 +224,14 @@ fun CarRoot(state: CarAppState, modifier: Modifier = Modifier) {
             AlertDialog(
                 onDismissRequest = stopLocalAudio,
                 title = { Text(if (activeAudio) "Live audio is active" else "Live audio request") },
-                text = { Text(if (activeAudio) "The microphone is streaming to ${request.ownerName}. Nothing is recorded. Stop the stream now or use the persistent notification control." else "${request.ownerName} wants to hear live sound from this vehicle. Your microphone will be active and visible while streaming. Nothing is recorded. You can stop it at any time.") },
+                text = { Text(if (activeAudio) "The microphone is streaming to ${request.ownerName}. Nothing is recorded. Stop the stream now or use the persistent notification control." else if (savedConsent) "${request.ownerName} already has your saved consent. Open ROVYN to start live sound; Android requires the Car App to be visible before microphone access begins. Streaming is visible and never recorded." else "${request.ownerName} wants live sound from this vehicle. The microphone will be active and visible while streaming. Nothing is recorded. You can stop it at any time.") },
                 confirmButton = {
-                    if (activeAudio) TextButton(onClick = stopLocalAudio) { Text("Stop live audio") } else TextButton(onClick = {
-                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                            if (services.api.approveAudio(request.sessionId)) {
-                                context.startService(android.content.Intent(context, LocationTrackingService::class.java).setAction(LocationTrackingService.ACTION_AUDIO_START).putExtra(LocationTrackingService.EXTRA_AUDIO_SESSION, request.sessionId))
-                                state.audioConsent = services.api.audioRequest.value
-                            }
-                        } else {
-                            approveAudioAfterPermission = request.sessionId
-                            microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    if (activeAudio) TextButton(onClick = stopLocalAudio) { Text("Stop live audio") } else {
+                        Column(horizontalAlignment = Alignment.End) {
+                            TextButton(onClick = { startAudioWithConsent(alwaysAllow = false) }) { Text(if (savedConsent) "Start audio" else "Approve once") }
+                            if (!savedConsent) TextButton(onClick = { startAudioWithConsent(alwaysAllow = true) }) { Text("Always allow this Owner") }
                         }
-                    }) { Text("Approve and start") }
+                    }
                 },
                 dismissButton = { if (!activeAudio) TextButton(onClick = stopLocalAudio) { Text("Decline") } }
             )

@@ -62,6 +62,7 @@ class CarAppState {
     var routePlaybackIndex by mutableIntStateOf(0)
     var health by mutableStateOf<com.rovyn.car.platform.DeviceHealth?>(null)
     var audioConsent by mutableStateOf<com.rovyn.car.api.AudioConsentRequest?>(null)
+    var audioAllowedOwners by mutableStateOf(emptyList<Pair<String, String>>())
 
     var trackingProfile by mutableStateOf("Parked")
     var automaticTripDetection by mutableStateOf(true)
@@ -116,6 +117,20 @@ class CarAppState {
 
     fun closeSettings() {
         showSettings = false
+    }
+
+    fun rememberAudioConsent(ownerId: String, ownerName: String) {
+        val context = appContext ?: return
+        RovynServiceLocator.get(context).api.allowAudioForOwner(ownerId)
+        audioAllowedOwners = (audioAllowedOwners.filterNot { it.first == ownerId } + (ownerId to ownerName))
+        feedback = "Future live audio requests from $ownerName can start without another prompt. Revoke consent in Settings."
+    }
+
+    fun revokeAudioConsent(ownerId: String) {
+        val context = appContext ?: return
+        RovynServiceLocator.get(context).api.revokeAudioConsent(ownerId)
+        audioAllowedOwners = audioAllowedOwners.filterNot { it.first == ownerId }
+        feedback = "Always-allow audio consent was revoked"
     }
 
     suspend fun refresh() {

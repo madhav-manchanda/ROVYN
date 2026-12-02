@@ -64,6 +64,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.Slider
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -859,7 +860,22 @@ fun CarSettingsScreen(state: CarAppState, modifier: Modifier = Modifier) {
         item {
             SettingsCard("Privacy") {
                 DetailRow("Local data retention", "30 days", "App-private Room database")
-                Text("Live audio starts only after in-car approval, is never recorded, and stays active until the Owner stops or disconnects. The notification and local stop control remain visible.", style = CarType.bodySmall, color = p.textDim)
+                Text("Live audio is never recorded. Consent is saved per Owner device; every active session stays visible and can be stopped here.", style = CarType.bodySmall, color = p.textDim)
+                Spacer(Modifier.height(10.dp))
+                Text("Always-allow audio", style = CarType.label, color = p.text)
+                if (state.audioAllowedOwners.isEmpty()) {
+                    Text("Off · choose Always allow during an in-car request", style = CarType.bodySmall, color = p.textDim)
+                } else {
+                    state.audioAllowedOwners.forEach { (ownerId, ownerName) ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(ownerName, style = CarType.body, color = p.text)
+                                Text("Saved consent · Android microphone permission required", style = CarType.bodySmall, color = p.textDim)
+                            }
+                            TextButton(onClick = { state.revokeAudioConsent(ownerId) }) { Text("Revoke") }
+                        }
+                    }
+                }
             }
         }
 

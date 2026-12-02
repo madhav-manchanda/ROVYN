@@ -310,14 +310,15 @@ class OwnerAppState {
             val requestState = response.optJSONObject("result")?.takeIf {
                 response.optString("status") != "pending_approval"
             } ?: response
-            if (requestState.optString("status") != "pending_approval") {
+            val initialStatus = requestState.optString("status")
+            if (initialStatus !in setOf("pending_approval", "approved")) {
                 error(requestState.optString("error").ifBlank {
                     response.optString("error").ifBlank { "Car App did not accept the audio request" }
                 })
             }
             val session = requestState.getString("sessionId")
             audioSessionId = session
-            audioStatusLabel = "Waiting for someone in the vehicle to approve"
+            audioStatusLabel = if (initialStatus == "approved") "Connecting with saved in-car consent" else "Waiting for someone in the vehicle to approve"
             var socketStarted = false
             val deadline = requestState.optLong("expiresAtMillis", System.currentTimeMillis() + 60_000)
             while (audioSessionId == session) {
@@ -334,7 +335,7 @@ class OwnerAppState {
                             audioMonitoring = label == "Listening live"
                         }
                     }
-                    "active" -> if (audioStatusLabel == "Waiting for someone in the vehicle to approve") audioStatusLabel = "Connecting to live audio"
+                    "active" -> if (audioStatusLabel.startsWith("Waiting for someone") || audioStatusLabel.startsWith("Connecting with saved")) audioStatusLabel = "Connecting to live audio"
                     "declined" -> error("The in-car occupant declined the audio request")
                     "stopped", "complete", "expired", "failed", "unavailable" -> {
                         if (status != "stopped" && status != "complete") error("Live audio request $status")

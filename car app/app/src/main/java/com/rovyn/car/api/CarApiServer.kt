@@ -28,6 +28,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 
 data class AudioConsentRequest(val sessionId: String, val ownerId: String, val ownerName: String, val expiresAtMillis: Long, val status: String, val ownerKey: ByteArray)
 
@@ -43,10 +45,29 @@ class CarApiServer(context: Context) {
         get() = System.currentTimeMillis() - lastAuthenticatedOwnerRequestMillis in 0..OWNER_ACTIVE_WINDOW_MILLIS
     private val mutableAudioRequest = MutableStateFlow<AudioConsentRequest?>(null)
     val audioRequest = mutableAudioRequest.asStateFlow()
+    private val audioConsentPrefs = appContext.getSharedPreferences(AUDIO_CONSENT_PREFS, Context.MODE_PRIVATE)
     @Volatile private var server: io.ktor.server.engine.ApplicationEngine? = null
 
     val pairingDisplay = pairing.display
     val certificateFingerprint: String get() = pairing.identity.fingerprint()
+
+    fun audioAllowedOwnerIds(): Set<String> = audioConsentPrefs.getStringSet(KEY_AUDIO_ALLOWED_OWNER_IDS, emptySet()).orEmpty().toSet()
+
+    fun allowAudioForOwner(ownerId: String) {
+        val allowed = audioAllowedOwnerIds() + ownerId
+        audioConsentPrefs.edit().putStringSet(KEY_AUDIO_ALLOWED_OWNER_IDS, allowed).apply()
+    }
+
+    fun revokeAudioConsent(ownerId: String) {
+        val allowed = audioAllowedOwnerIds() - ownerId
+        audioConsentPrefs.edit().putStringSet(KEY_AUDIO_ALLOWED_OWNER_IDS, allowed).apply()
+        val current = mutableAudioRequest.value
+        if (current?.ownerId == ownerId && current.status in setOf("pending_approval", "approved", "active")) {
+            mutableAudioRequest.value = current.copy(status = "stopped")
+            appContext.startService(android.content.Intent(appContext, com.rovyn.car.platform.LocationTrackingService::class.java)
+                .setAction(com.rovyn.car.platform.LocationTrackingService.ACTION_AUDIO_STOP))
+        }
+    }
 
     fun refreshPairingCode(): PairingDisplay {
         val display = pairing.regenerate()
@@ -250,18 +271,34 @@ class CarApiServer(context: Context) {
                                     require(existing == null || existing.status in setOf("declined", "stopped", "expired", "complete") || existing.expiresAtMillis < now) {
                                         "another live audio request is already pending or active"
                                     }
+                                    val hasMicrophonePermission = androidx.core.content.ContextCompat.checkSelfPermission(
+                                        appContext, android.Manifest.permission.RECORD_AUDIO
+                                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                    // Android 14+ restricts starting microphone foreground work
+                                    // while the app is backgrounded. Keep the request pending so
+                                    // it can start when the Car App is visible to the user.
+                                    val carAppVisible = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                                    val autoApproved = owner.ownerId in audioAllowedOwnerIds() && hasMicrophonePermission && carAppVisible
                                     val request = AudioConsentRequest(
                                         sessionId = commandId,
                                         ownerId = owner.ownerId,
                                         ownerName = owner.displayName.take(60),
                                         expiresAtMillis = minOf(expiry, now + 60_000),
-                                        status = "pending_approval",
+                                        status = if (autoApproved) "approved" else "pending_approval",
                                         ownerKey = AndroidSecretVault.decrypt(owner.hmacKeyB64)
                                     )
                                     mutableAudioRequest.value = request
-                                    JSONObject().put("commandId", commandId).put("status", "pending_approval")
+                                    if (autoApproved) {
+                                        runCatching {
+                                            appContext.startService(android.content.Intent(appContext, com.rovyn.car.platform.LocationTrackingService::class.java)
+                                                .setAction(com.rovyn.car.platform.LocationTrackingService.ACTION_AUDIO_START)
+                                                .putExtra(com.rovyn.car.platform.LocationTrackingService.EXTRA_AUDIO_SESSION, commandId))
+                                        }.onFailure { mutableAudioRequest.value = request.copy(status = "failed") }
+                                    }
+                                    val currentStatus = mutableAudioRequest.value?.status ?: "failed"
+                                    JSONObject().put("commandId", commandId).put("status", currentStatus)
                                         .put("sessionId", commandId).put("expiresAtMillis", request.expiresAtMillis)
-                                        .put("result", "Waiting for someone in the vehicle to approve live audio")
+                                        .put("result", if (currentStatus == "approved") "Starting under saved in-car consent" else "Waiting for someone in the vehicle to approve live audio")
                                 }
                                 "stop_audio" -> {
                                     val sessionId = body.optString("sessionId")
@@ -334,6 +371,7 @@ class CarApiServer(context: Context) {
                             return@post
                         }
                         services.trustedOwners.revoke(owner.ownerId)
+                        revokeAudioConsent(owner.ownerId)
                         runCatching { services.relay.removeOwner(AndroidSecretVault.decrypt(owner.hmacKeyB64)) }
                         call.respondText("{\"revoked\":true}", ContentType.Application.Json, HttpStatusCode.OK)
                     }
@@ -460,5 +498,7 @@ class CarApiServer(context: Context) {
     companion object {
         private const val MAX_BODY_BYTES = 8 * 1024
         private const val OWNER_ACTIVE_WINDOW_MILLIS = 45_000L
+        private const val AUDIO_CONSENT_PREFS = "rovyn_audio_consent"
+        private const val KEY_AUDIO_ALLOWED_OWNER_IDS = "allowed_owner_ids"
     }
 }
