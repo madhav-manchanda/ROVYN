@@ -34,7 +34,7 @@
 ---
 
 > [!IMPORTANT]
-> **ROVYN is in the planning and early engineering stage.** The repository currently documents the product scope, proposed architecture, engineering requirements and connectivity experiments. The features described below are the product vision—not a claim that they are already implemented.
+> **ROVYN is early engineering work.** The Car App records phone location and trips locally. The Owner App can pair over the same private Wi-Fi using a short-lived six-digit code and the Car App's TLS certificate fingerprint, then fetch authenticated snapshots. Remote internet access, remote commands, security event sync, and a durable Owner-side cache are not yet implemented. See [implementation status](IMPLEMENTATION_STATUS.md) and [pairing and permissions](PAIRING_AND_PERMISSIONS.md) for working paths and limitations.
 
 ## ◈ The idea
 
@@ -170,9 +170,9 @@ The target is measurable resilience—not a marketing percentage unsupported by 
 
 - [ ] Finalise connectivity experiments and select a remote-access strategy.
 - [ ] Establish Android project structure and shared protocol models.
-- [ ] Build the embedded Ktor server and local Room persistence.
-- [ ] Implement secure pairing and device identity.
-- [ ] Connect Owner App to Car App over local Wi-Fi.
+- [x] Build the embedded Ktor server and local Room persistence.
+- [x] Implement six-digit pairing and TLS device identity for local Wi-Fi.
+- [x] Connect Owner App to Car App over local Wi-Fi for authenticated snapshots.
 - [ ] Prototype remote P2P and relay fallback.
 - [ ] Implement reliable location capture and trip recording.
 - [ ] Add security events, alerts and diagnostics.

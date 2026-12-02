@@ -1,0 +1,21 @@
+# Android and Gradle local/build output
+**/.gradle/
+**/build/
+**/local.properties
+.idea/
+*.iml
+
+# Python local environments and generated files
+**/.venv/
+**/__pycache__/
+*.py[cod]
+
+# Local configuration, databases, and signing material
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite3
+*.db
+*.jks
+*.keystore

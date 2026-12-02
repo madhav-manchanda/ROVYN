@@ -294,7 +294,7 @@ Start with standard generic OBD-II/EOBD PIDs and DTCs. Put OEM-specific support 
 
 ## 12. Repository and module layout (proposed)
 
-The repository is currently an empty starting point. A possible Gradle multi-module structure:
+This is a proposed future shared-module layout, not the current repository structure. The current repository contains separate `car app` and `owner app` Android projects; keep them independently buildable and add shared modules only where they reduce duplication without coupling releases. A possible future layout:
 
 ```text
 CarLocationTracker/

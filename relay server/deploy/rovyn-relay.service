@@ -1,0 +1,25 @@
+[Unit]
+Description=ROVYN encrypted vehicle relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=rovyn-relay
+StateDirectoryMode=0700
+WorkingDirectory=/opt/rovyn-relay
+Environment=ROVYN_RELAY_HOST=127.0.0.1
+Environment=ROVYN_RELAY_PORT=8088
+Environment=ROVYN_RELAY_DB=/var/lib/rovyn-relay/relay.sqlite3
+ExecStart=/opt/rovyn-relay/.venv/bin/python /opt/rovyn-relay/run.py
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/rovyn-relay
+
+[Install]
+WantedBy=multi-user.target
