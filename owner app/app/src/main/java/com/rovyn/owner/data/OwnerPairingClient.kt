@@ -334,7 +334,16 @@ class OwnerPairingClient(context: Context) {
                 val leaf = chain?.firstOrNull() ?: throw java.security.cert.CertificateException("Server sent no certificate")
                 val actual = MessageDigest.getInstance("SHA-256").digest(leaf.encoded).toHex()
                 if (!MessageDigest.isEqual(actual.toByteArray(), pin.toByteArray())) {
-                    throw java.security.cert.CertificateException("Car certificate fingerprint does not match the value shown in the Car App")
+                    // A mismatch means the peer presented a different TLS identity than the
+                    // value copied from the Car App. Include the observed public certificate pin
+                    // so pairing diagnostics can distinguish a stale Car identity from a relay
+                    // endpoint/configuration mistake. This is public certificate metadata, never
+                    // a credential or private key.
+                    throw java.security.cert.CertificateException(
+                        "TLS certificate mismatch. The connected endpoint presented $actual; " +
+                            "the Car App shows $pin. Copy the fingerprint again from the Car App " +
+                            "currently hosting the API, then retry."
+                    )
                 }
             }
         }
