@@ -11,8 +11,8 @@ android {
         applicationId = "com.rovyn.owner"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = providers.gradleProperty("rovynVersionCode").orElse("1").get().toInt()
+        versionName = providers.gradleProperty("rovynVersionName").orElse("1.0").get()
     }
 
     buildTypes {

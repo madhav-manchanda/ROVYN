@@ -22,6 +22,8 @@
 
 [Features](features.md) · [Architecture](architecture.md) · [Connectivity Experiments](experiment.md) · [Engineering Principles](coreEngineeringTopics.md)
 
+[Releases and signing](RELEASES.md)
+
 <br/>
 
 ![Platform](https://img.shields.io/badge/platform-Android-3DDC84?style=flat-square&logo=android&logoColor=white)
