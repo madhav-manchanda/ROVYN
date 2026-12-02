@@ -38,6 +38,8 @@ class CarRelayClient(context: Context) {
     @Volatile private var socket: WebSocket? = null
     @Volatile private var tunnel: Socket? = null
     @Volatile private var active = false
+    @Volatile var ownerConnected: Boolean = false
+        private set
     @Volatile var state: String = "Relay not configured"
         private set
 
@@ -80,24 +82,43 @@ class CarRelayClient(context: Context) {
                 val encrypted = prefs.getString(KEY_DEVICE_TOKEN, null)
                 if (base == null || id == null || encrypted == null) { state = "Relay not configured"; delay(10_000); continue }
                 val disconnected = kotlinx.coroutines.CompletableDeferred<Unit>()
-                state = "Connecting to relay"
-                val request = Request.Builder().url(base.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://") + "/v1/devices/$id/car")
-                    .header("Authorization", "Bearer ${String(AndroidSecretVault.decrypt(encrypted))}").build()
-                socket = httpClient.newWebSocket(request, object : WebSocketListener() {
-                    override fun onOpen(webSocket: WebSocket, response: Response) { state = "Connected to relay"; backoff = 2_000L }
-                    override fun onMessage(webSocket: WebSocket, text: String) {
-                        if (text.contains("owner_connected")) openLocalTunnel(webSocket)
-                        if (text.contains("owner_disconnected")) closeTunnel()
-                    }
-                    override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                        runCatching { tunnel?.getOutputStream()?.write(bytes.toByteArray()) }.onFailure { closeTunnel() }
-                    }
-                    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { closeTunnel(); webSocket.close(code, reason) }
-                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { state = "Relay disconnected"; disconnected.complete(Unit) }
-                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { closeTunnel(); state = "Relay unavailable"; disconnected.complete(Unit) }
-                })
-                disconnected.await()
-                socket = null
+                try {
+                    state = "Connecting to relay"
+                    val request = Request.Builder().url(base.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://") + "/v1/devices/$id/car")
+                        .header("Authorization", "Bearer ${String(AndroidSecretVault.decrypt(encrypted))}").build()
+                    socket = httpClient.newWebSocket(request, object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) { state = "Connected to relay"; backoff = 2_000L }
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            if (text.contains("owner_connected")) { ownerConnected = true; openLocalTunnel(webSocket) }
+                            if (text.contains("owner_disconnected")) {
+                                ownerConnected = false
+                                closeTunnel()
+                                // The relay WebSocket remains healthy when an Owner leaves.
+                                // Clear any prior tunnel error so Settings reports the current
+                                // relay connection rather than a stale failed Owner session.
+                                if (socket === webSocket) state = "Connected to relay"
+                            }
+                        }
+                        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                            runCatching { tunnel?.getOutputStream()?.write(bytes.toByteArray()) }.onFailure { closeTunnel() }
+                        }
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { closeTunnel(); webSocket.close(code, reason) }
+                        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { ownerConnected = false; state = "Relay disconnected"; disconnected.complete(Unit) }
+                        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { ownerConnected = false; closeTunnel(); state = "Relay unavailable"; disconnected.complete(Unit) }
+                    })
+                    disconnected.await()
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Local key decryption, malformed persisted configuration, and request
+                    // construction can fail before OkHttp invokes a listener. Keep the durable
+                    // service alive and retry instead of silently killing relay reconnection.
+                    state = "Relay unavailable"
+                } finally {
+                    socket?.cancel()
+                    socket = null
+                    closeTunnel()
+                }
                 if (active) { delay(backoff); backoff = (backoff * 2).coerceAtMost(60_000L) }
             }
         }
@@ -105,6 +126,7 @@ class CarRelayClient(context: Context) {
 
     fun stop() {
         active = false
+        ownerConnected = false
         closeTunnel()
         socket?.close(1000, "tracking stopped")
         socket = null
@@ -162,6 +184,7 @@ class CarRelayClient(context: Context) {
         closeTunnel()
         runCatching {
             val local = Socket().also { it.connect(java.net.InetSocketAddress("127.0.0.1", CarPairingSession.PORT), 3_000); tunnel = it }
+            if (socket === webSocket) state = "Connected to relay"
             Thread {
                 runCatching {
                 val input = local.getInputStream()

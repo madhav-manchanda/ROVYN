@@ -52,6 +52,8 @@ class CarAppState {
     var networkTransport by mutableStateOf("Unavailable")
     var relayServerUrl by mutableStateOf("")
     var relayStatus by mutableStateOf("Not configured")
+    var ownerConnectionStatus by mutableStateOf("No Owner paired")
+    var trustedOwnerCount by mutableIntStateOf(0)
     var relayDeviceId by mutableStateOf<String?>(null)
     var relayRegistering by mutableStateOf(false)
     var securityEvents by mutableStateOf(emptyList<com.rovyn.car.data.db.SecurityEventEntity>())

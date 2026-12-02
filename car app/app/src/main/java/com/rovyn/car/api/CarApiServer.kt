@@ -38,6 +38,9 @@ class CarApiServer(context: Context) {
     private val pairing = CarPairingSession(appContext, services.trustedOwners)
     private val nonceCache = RequestAuth.NonceCache()
     private val running = AtomicBoolean(false)
+    @Volatile private var lastAuthenticatedOwnerRequestMillis: Long = 0L
+    val ownerRecentlyActive: Boolean
+        get() = System.currentTimeMillis() - lastAuthenticatedOwnerRequestMillis in 0..OWNER_ACTIVE_WINDOW_MILLIS
     private val mutableAudioRequest = MutableStateFlow<AudioConsentRequest?>(null)
     val audioRequest = mutableAudioRequest.asStateFlow()
     @Volatile private var server: io.ktor.server.engine.ApplicationEngine? = null
@@ -129,6 +132,7 @@ class CarApiServer(context: Context) {
                             call.respondText("{\"error\":\"authentication failed\"}", ContentType.Application.Json, HttpStatusCode.Unauthorized)
                             return@get
                         }
+                        lastAuthenticatedOwnerRequestMillis = now
                         val point = services.database.locationDao().latestOnce()
                         val trips = services.database.tripDao().latestTrips()
                         val tripSpeeds = trips.associate { trip ->
@@ -166,6 +170,7 @@ class CarApiServer(context: Context) {
                             call.respondText("{\"error\":\"authentication failed\"}", ContentType.Application.Json, HttpStatusCode.Unauthorized)
                             return@get
                         }
+                        lastAuthenticatedOwnerRequestMillis = now
                         val points = services.database.tripDao().points(start)
                         call.respondText(JSONObject().apply {
                             put("version", 1)
@@ -390,7 +395,9 @@ class CarApiServer(context: Context) {
         val key = runCatching { AndroidSecretVault.decrypt(owner.hmacKeyB64) }.getOrNull() ?: return false
         val valid = kotlin.math.abs(now - signedAt) <= RequestAuth.MAX_SKEW_MILLIS && nonce.length in 16..128 &&
             RequestAuth.verify(key, RequestAuth.canonical(method, path, timestamp, nonce, body), signature)
-        return valid && nonceCache.accept(nonce, now)
+        val accepted = valid && nonceCache.accept(nonce, now)
+        if (accepted) lastAuthenticatedOwnerRequestMillis = now
+        return accepted
     }
 
     private fun snapshotJson(point: com.rovyn.car.data.db.LocationPointEntity?, trips: List<com.rovyn.car.data.db.TripEntity>, tripSpeeds: Map<Long, Double?>, health: DeviceHealth,
@@ -452,5 +459,6 @@ class CarApiServer(context: Context) {
 
     companion object {
         private const val MAX_BODY_BYTES = 8 * 1024
+        private const val OWNER_ACTIVE_WINDOW_MILLIS = 45_000L
     }
 }

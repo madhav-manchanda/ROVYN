@@ -119,7 +119,8 @@ private fun carCoordinates(state: CarAppState): String? = state.latestLocation?.
 }
 
 private fun ownerConnectionDescription(state: CarAppState): String = when {
-    state.relayStatus.startsWith("Connected") -> "Internet relay connected · encrypted traffic forwarding"
+    state.ownerConnectionStatus == "Connected" -> "Owner is online and connected to this Car App"
+    state.trustedOwnerCount > 0 -> "Paired Owner is currently offline"
     state.relayServerUrl.isNotBlank() -> "Relay configured · ${state.relayStatus}"
     state.apiAvailable -> "Nearby pairing needs both phones on reachable Wi-Fi"
     else -> "Start tracking to enable local pairing"
@@ -240,7 +241,7 @@ fun CarOverviewScreen(
                 Spacer(Modifier.height(6.dp))
                 DetailRow("Device battery", state.health?.batteryPercent?.let { "$it%" } ?: "Unavailable", when (state.health?.charging) { true -> "Charging"; false -> "Not charging"; null -> "Unavailable" }, valueColor = p.olive)
                 DetailRow("Location service", if (state.trackingActive) "Running" else "Stopped", if (state.permissionMissing) "Location permission needed" else "On this phone", valueColor = p.olive)
-                DetailRow("Owner connection", if (state.apiAvailable) "Ready to pair" else "Unavailable", ownerConnectionDescription(state), valueColor = p.textDim)
+                DetailRow("Owner connection", state.ownerConnectionStatus, ownerConnectionDescription(state), valueColor = if (state.ownerConnectionStatus == "Connected") p.olive else p.textDim)
             }
         }
 
@@ -381,7 +382,7 @@ fun CarLocationScreen(state: CarAppState, modifier: Modifier = Modifier) {
                 Spacer(Modifier.height(6.dp))
                 DetailRow("GPS availability", if (state.latestLocation != null) locationAge(state) else "Unavailable", state.latestLocation?.let { "± ${it.accuracyMeters} m" } ?: "No fix recorded", valueColor = p.olive)
                 DetailRow("Local API", if (state.apiAvailable) "Ready" else "Unavailable", "Secure pairing API · local network")
-                DetailRow("Owner App", if (state.apiAvailable) "Ready to pair" else "Unavailable", ownerConnectionDescription(state))
+                DetailRow("Owner App", state.ownerConnectionStatus, ownerConnectionDescription(state), valueColor = if (state.ownerConnectionStatus == "Connected") p.olive else p.textDim)
             }
         }
     }
@@ -793,6 +794,7 @@ fun CarSettingsScreen(state: CarAppState, modifier: Modifier = Modifier) {
             SettingsCard("Connectivity") {
                 val pairing = state.pairingDisplay
                 ConnectivityItem("Internet", if (state.internetAvailable) "Connected · ${state.networkTransport}" else "Unavailable", "Phone network status", if (state.internetAvailable) p.olive else p.textDim)
+                ConnectivityItem("Owner App", state.ownerConnectionStatus, if (state.ownerConnectionStatus == "Connected") "Recently active or connected through relay" else "Connects when the Owner App is online", if (state.ownerConnectionStatus == "Connected") p.olive else p.textDim)
                 ConnectivityItem("Local pairing", if (state.apiAvailable) "Ready" else "Not running", if (state.apiAvailable) "Both phones must be on the same reachable Wi-Fi" else "Start tracking while connected to Wi-Fi")
                 ConnectivityItem("Remote access", state.relayStatus, when {
                     state.relayServerUrl.isBlank() -> "Register a public relay for access beyond local Wi-Fi"

@@ -115,6 +115,7 @@ fun CarRoot(state: CarAppState, modifier: Modifier = Modifier) {
         launch { services.security.observeFences().collect { state.geofences = it } }
         launch { services.api.pairingDisplay.collect { state.pairingDisplay = it } }
         launch { services.api.audioRequest.collect { state.audioConsent = it } }
+        launch { services.trustedOwners.observeActive().collect { state.trustedOwnerCount = it.size } }
         while (true) {
             delay(1000)
             if (state.latestLocation != null && state.lastSyncSeconds < 86400) {
@@ -125,6 +126,11 @@ fun CarRoot(state: CarAppState, modifier: Modifier = Modifier) {
             state.apiAvailable = services.api.isRunning()
             state.relayStatus = services.relay.state
             state.relayDeviceId = services.relay.deviceId
+            state.ownerConnectionStatus = when {
+                services.relay.ownerConnected || services.api.ownerRecentlyActive -> "Connected"
+                state.trustedOwnerCount > 0 -> "Paired · offline"
+                else -> "No Owner paired"
+            }
             state.permissionMissing = !LocationTrackingService.hasLocationPermission(context)
             state.updateNetwork(context)
         }

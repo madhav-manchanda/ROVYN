@@ -81,7 +81,7 @@ fun RovynCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val p = rovynPalette
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(22.dp)
     val base = modifier
         .fillMaxWidth()
         .clip(shape)

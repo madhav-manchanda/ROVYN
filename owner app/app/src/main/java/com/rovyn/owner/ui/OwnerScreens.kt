@@ -180,8 +180,8 @@ fun OwnerHomeScreen(
                 Text("Live sound", style = RovynType.title, color = p.text)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    if (!state.paired) "Pair with the Car App to request live audio. Someone in the vehicle must approve it."
-                    else "${state.audioStatusLabel}. Live audio requires in-car approval, uses the vehicle microphone, and is not recorded.",
+                    if (!state.paired) "Pair your vehicle to use live sound."
+                    else "${state.audioStatusLabel} · in-car approval required",
                     style = RovynType.bodySmall,
                     color = p.textDim
                 )
@@ -496,8 +496,6 @@ fun OwnerVehicleScreen(state: OwnerAppState, modifier: Modifier = Modifier) {
         item {
             RovynCard {
                 Text("Vehicle speed", style = RovynType.title, color = p.text)
-                Spacer(Modifier.height(4.dp))
-                Text("From available location and trip records", style = RovynType.bodySmall, color = p.textDim)
                 Spacer(Modifier.height(14.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SpeedMetric("Current", if (currentSpeed == null) "Unavailable" else currentSpeed,
@@ -676,6 +674,7 @@ fun OwnerSettingsScreen(state: OwnerAppState, modifier: Modifier = Modifier) {
     val p = rovynPalette
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    var showManualPairing by remember { mutableStateOf(false) }
     val scannerOptions = remember {
         GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).enableAutoZoom().build()
     }
@@ -698,20 +697,28 @@ fun OwnerSettingsScreen(state: OwnerAppState, modifier: Modifier = Modifier) {
                     Spacer(Modifier.height(8.dp))
                     SecondaryAction("Revoke this Owner device", icon = Icons.Outlined.Lock, modifier = Modifier.fillMaxWidth(), onClick = { scope.launch { state.revokeTrustedDevice() } })
                 } else {
-                    Text("Scan the temporary QR shown in Car App → Settings → Connectivity to fill these details automatically. The certificate is still verified securely during pairing.", style = RovynType.bodySmall, color = p.textDim)
+                    Text("Scan the QR code in Car App settings to pair.", style = RovynType.bodySmall, color = p.textDim)
                     Spacer(Modifier.height(8.dp))
                     SecondaryAction("Scan Car App pairing QR", icon = Icons.Outlined.Key, modifier = Modifier.fillMaxWidth()) {
                         codeScanner.startScan()
                             .addOnSuccessListener { barcode ->
                                 val raw = barcode.rawValue
                                 if (raw.isNullOrBlank()) state.feedback = "The scanned code was empty"
-                                else state.applyPairingQr(raw)
+                                else {
+                                    state.applyPairingQr(raw)
+                                    showManualPairing = false
+                                }
                             }
                             .addOnCanceledListener { }
                             .addOnFailureListener { error ->
                                 state.feedback = error.localizedMessage ?: "QR scanner unavailable. Check Google Play services and try again."
                             }
                     }
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(onClick = { showManualPairing = !showManualPairing }) {
+                        Text(if (showManualPairing) "Hide manual details" else "Enter details manually")
+                    }
+                    if (showManualPairing) {
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = state.pairingAddress,
@@ -756,6 +763,7 @@ fun OwnerSettingsScreen(state: OwnerAppState, modifier: Modifier = Modifier) {
                         singleLine = true,
                         label = { Text("Car App relay device ID") }
                     )
+                    }
                     Spacer(Modifier.height(8.dp))
                     PrimaryAction(
                         text = if (state.pairingInProgress) "Pairing…" else "Pair with Car App",
