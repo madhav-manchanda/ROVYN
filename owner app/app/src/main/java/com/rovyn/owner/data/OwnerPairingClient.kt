@@ -34,6 +34,11 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import java.nio.ByteBuffer
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.launch
 
 data class OwnerVehicleSnapshot(
     val generatedAtMillis: Long,
@@ -53,6 +58,21 @@ data class OwnerVehicleSnapshot(
     val automaticTripDetection: Boolean? = null,
     val vehicleName: String = "My vehicle",
     val currentSpeedMps: Double? = null
+)
+
+data class LiveLocationFix(
+    val latitude: Double,
+    val longitude: Double,
+    val accuracyMeters: Float?,
+    val timeMillis: Long,
+    val speedMps: Double?,
+    val altitudeMeters: Double?
+)
+
+data class LiveVehicleUpdate(
+    val connected: Boolean = false,
+    val fix: LiveLocationFix? = null,
+    val snapshot: OwnerVehicleSnapshot? = null
 )
 
 /** Pairing and snapshot client for pinned Car TLS connections over LAN or the configured relay. */
@@ -117,6 +137,87 @@ class OwnerPairingClient(context: Context) {
         val snapshot = request(endpoint, pin, "GET", "/v1/snapshot", "", secret to keyId)
         saveCachedSnapshot(snapshot)
         snapshotFrom(snapshot)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun liveLocationUpdates(): Flow<LiveVehicleUpdate> = callbackFlow {
+        if (!paired) {
+            close(IllegalStateException("Pair with a Car App first"))
+            return@callbackFlow
+        }
+        val endpoint = requireNotNull(prefs.getString(KEY_ENDPOINT, null))
+        val pin = requireNotNull(prefs.getString(KEY_PIN, null))
+        val keyId = requireNotNull(prefs.getString(KEY_KEY_ID, null))
+        val secret = vault.decrypt(requireNotNull(prefs.getString(KEY_SECRET, null)))
+        val relayBase = prefs.getString(KEY_RELAY_BASE, null)
+        val relayDeviceId = prefs.getString(KEY_RELAY_DEVICE_ID, null)
+        val tunnel = if (relayBase != null && relayDeviceId != null)
+            RelayTunnel(relayBase, relayDeviceId, ownerRelayToken(secret), false) else null
+        val connectionRef = java.util.concurrent.atomic.AtomicReference<HttpsURLConnection?>()
+        val reader = launch(Dispatchers.IO) {
+            try {
+                val url = URL(endpoint.trimEnd('/') + "/v1/live/location")
+                val connection = (url.openConnection() as HttpsURLConnection).apply {
+                    connectTimeout = CONNECT_TIMEOUT_MS
+                    readTimeout = 30_000
+                    requestMethod = "GET"
+                    instanceFollowRedirects = false
+                    sslSocketFactory = if (tunnel != null) RelayTlsSocketFactory(pinnedSslContext(pin).socketFactory, tunnel)
+                        else pinnedSslContext(pin).socketFactory
+                    hostnameVerifier = javax.net.ssl.HostnameVerifier { _, _ -> true }
+                    setRequestProperty("Accept", "text/event-stream")
+                    val timestamp = System.currentTimeMillis().toString()
+                    val nonce = ByteArray(24).also(SecureRandom()::nextBytes).let { Base64.encodeToString(it, Base64.NO_WRAP) }
+                    val emptyHash = MessageDigest.getInstance("SHA-256").digest(ByteArray(0)).joinToString("") { "%02x".format(it) }
+                    val canonical = listOf("GET", "/v1/live/location", timestamp, nonce, emptyHash).joinToString("\n")
+                    setRequestProperty("X-Rovyn-Key-Id", keyId)
+                    setRequestProperty("X-Rovyn-Timestamp", timestamp)
+                    setRequestProperty("X-Rovyn-Nonce", nonce)
+                    setRequestProperty("X-Rovyn-Signature", hmac(secret, canonical))
+                }
+                connectionRef.set(connection)
+                val status = connection.responseCode
+                if (status !in 200..299) {
+                    val error = connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                    throw IllegalStateException(runCatching { JSONObject(error).optString("error") }.getOrNull().orEmpty().ifBlank { "Car App returned HTTP $status" })
+                }
+                trySend(LiveVehicleUpdate(connected = true))
+                var eventName = "message"
+                connection.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                    lines.forEach { line ->
+                        if (line.startsWith("event:")) {
+                            eventName = line.removePrefix("event:").trim()
+                        } else if (line.startsWith("data:")) {
+                            val json = JSONObject(line.removePrefix("data:").trim())
+                            if (eventName == "snapshot") {
+                                val snapshot = snapshotFrom(json)
+                                saveCachedSnapshot(json)
+                                trySend(LiveVehicleUpdate(snapshot = snapshot))
+                            } else {
+                                val latitude = json.optDouble("latitude", Double.NaN)
+                                val longitude = json.optDouble("longitude", Double.NaN)
+                                val time = json.optLong("timeMillis", 0L)
+                                if (latitude.isFinite() && latitude in -90.0..90.0 && longitude.isFinite() && longitude in -180.0..180.0 && time > 0) {
+                                    trySend(LiveVehicleUpdate(fix = LiveLocationFix(latitude, longitude,
+                                        json.optDouble("accuracyMeters").takeIf { it.isFinite() }?.toFloat(), time,
+                                        json.optDouble("speedMps").takeIf { it.isFinite() && it >= 0.0 },
+                                        json.optDouble("altitudeMeters").takeIf { it.isFinite() })))
+                                }
+                            }
+                            eventName = "message"
+                        } else if (line.isEmpty()) eventName = "message"
+                    }
+                }
+            } catch (error: Exception) {
+                close(error)
+            } finally {
+                connectionRef.getAndSet(null)?.disconnect()
+            }
+        }
+        awaitClose {
+            reader.cancel()
+            connectionRef.getAndSet(null)?.disconnect()
+        }
     }
 
     suspend fun tripRoute(startMillis: Long): List<TripRoutePoint> = withContext(Dispatchers.IO) {

@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.ColumnInfo
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -32,6 +33,9 @@ interface TripDao {
 
     @Query("SELECT * FROM trips ORDER BY startTimeMillis DESC LIMIT 500")
     suspend fun latestTrips(): List<TripEntity>
+
+    @Query("SELECT tripStartMillis, MIN(speedMps) AS minSpeedMps FROM trip_points WHERE tripStartMillis IN (:starts) AND speedMps IS NOT NULL GROUP BY tripStartMillis")
+    suspend fun minimumSpeeds(starts: List<Long>): List<TripSpeedSummary>
 
     @Query("SELECT * FROM trips WHERE startTimeMillis = :start")
     suspend fun trip(start: Long): TripEntity?
@@ -68,6 +72,11 @@ interface TripDao {
     @Query("DELETE FROM trips")
     suspend fun deleteAll()
 }
+
+data class TripSpeedSummary(
+    @ColumnInfo(name = "tripStartMillis") val tripStartMillis: Long,
+    @ColumnInfo(name = "minSpeedMps") val minSpeedMps: Double?
+)
 
 @Dao
 interface TrustedOwnerDao {

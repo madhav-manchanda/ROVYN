@@ -14,9 +14,14 @@ import android.os.Looper
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.Granularity
 import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
@@ -29,6 +34,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.channels.Channel
 import android.media.AudioRecord
 import android.media.AudioFormat
 import android.media.MediaRecorder
@@ -49,6 +55,45 @@ class LocationTrackingService : Service() {
     @Volatile private var audioSessionId: String? = null
     @Volatile private var audioRecord: AudioRecord? = null
     private var audioJob: kotlinx.coroutines.Job? = null
+    private val locationQueue = Channel<LocationSample>(Channel.UNLIMITED)
+    private var locationWorker: kotlinx.coroutines.Job? = null
+    private lateinit var sensorManager: SensorManager
+    private var motionSensor: Sensor? = null
+    private var significantMotionSensor: Sensor? = null
+    private var accelerometerFallback = false
+    private var gravity = floatArrayOf(0f, 0f, 0f)
+    private var motionSamples = 0
+    private var motionLikelyUntil = 0L
+    private var motionMode: Boolean? = null
+    private var lastSpeedMotionAt = 0L
+
+    private val motionListener = object : SensorEventListener {
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        override fun onSensorChanged(event: SensorEvent) {
+            val values = event.values
+            val linearMagnitude = if (accelerometerFallback) {
+                val alpha = 0.8f
+                for (index in 0..2) gravity[index] = alpha * gravity[index] + (1f - alpha) * values[index]
+                kotlin.math.sqrt((0..2).sumOf { index -> ((values[index] - gravity[index]).toDouble()).let { it * it } }).toFloat()
+            } else kotlin.math.sqrt((0..2).sumOf { index -> values[index].toDouble() * values[index] }).toFloat()
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (linearMagnitude >= MOTION_ACCELERATION_THRESHOLD) motionSamples++ else motionSamples = (motionSamples - 1).coerceAtLeast(0)
+            if (motionSamples >= MOTION_REQUIRED_SAMPLES) {
+                motionLikelyUntil = now + MOTION_HOLD_MILLIS
+                motionSamples = 0
+            }
+            if (motionMode != shouldUseLiveInterval()) startUpdates()
+        }
+    }
+
+    private val significantMotionListener = object : android.hardware.TriggerEventListener() {
+        override fun onTrigger(event: android.hardware.TriggerEvent?) {
+            motionLikelyUntil = android.os.SystemClock.elapsedRealtime() + MOTION_HOLD_MILLIS
+            motionSamples = MOTION_REQUIRED_SAMPLES
+            startUpdates()
+            armSignificantMotionSensor()
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -58,6 +103,7 @@ class LocationTrackingService : Service() {
             return START_NOT_STICKY
         }
         ensureChannel()
+        ensureMotionSensor()
         if (intent?.action == ACTION_AUDIO_STOP) {
             stopLiveAudio()
             return START_STICKY
@@ -69,6 +115,22 @@ class LocationTrackingService : Service() {
         services.api.start()
         services.relay.start(scope)
         scope.launch { runCatching { services.relay.publishPairingCode(services.api.pairingDisplay.value.code, services.api.pairingDisplay.value.expiresAtMillis) } }
+        if (locationWorker == null) {
+            locationWorker = scope.launch {
+                for (sample in locationQueue) {
+                    var retryMillis = LOCATION_WRITE_RETRY_INITIAL_MILLIS
+                    while (isActive) {
+                        try {
+                            processLocation(sample)
+                            break
+                        } catch (_: Exception) {
+                            kotlinx.coroutines.delay(retryMillis)
+                            retryMillis = (retryMillis * 2).coerceAtMost(LOCATION_WRITE_RETRY_MAX_MILLIS)
+                        }
+                    }
+                }
+            }
+        }
         startUpdates()
         return START_STICKY
     }
@@ -129,18 +191,25 @@ class LocationTrackingService : Service() {
         fallbackListener = null
         callback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
-                result.locations.forEach(::recordLocation)
+                result.locations.sortedBy { it.time }.forEach(::recordLocation)
             }
         }
         val profile = getSharedPreferences(PREFERENCES, MODE_PRIVATE).getString(TRACKING_PROFILE, "Parked")
-        val interval = when (profile) {
+        val moving = shouldUseLiveInterval()
+        motionMode = moving
+        val interval = if (moving) LIVE_INTERVAL_MILLIS else when (profile) {
             "Driving" -> INTERVAL_MILLIS
             "Security" -> 10_000L
             "Low power" -> 60_000L
             else -> 30_000L
         }
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, interval)
-            .setMinUpdateIntervalMillis(minOf(MIN_INTERVAL_MILLIS, interval))
+            .setGranularity(if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
+                Granularity.GRANULARITY_FINE else Granularity.GRANULARITY_PERMISSION_LEVEL)
+            .setMinUpdateIntervalMillis(minOf(if (moving) LIVE_MIN_INTERVAL_MILLIS else MIN_INTERVAL_MILLIS, interval))
+            .setMinUpdateDistanceMeters(0f)
+            .setMaxUpdateDelayMillis(0L)
+            .setWaitForAccurateLocation(true)
             .build()
         runCatching {
             LocationServices.getFusedLocationProviderClient(this)
@@ -162,26 +231,69 @@ class LocationTrackingService : Service() {
             speedMps = if (loc.hasSpeed()) loc.speed else null,
             altitudeMeters = if (loc.hasAltitude()) loc.altitude else null
         )
-        val services = RovynServiceLocator.get(this)
-        scope.launch {
-            services.locations.record(sample)
-            recordGeofenceObservation(services.security, sample)
-            services.security.deleteOldEvents(sample.timeMillis - RETENTION_MILLIS)
-            if (sample.timeMillis - lastRetentionPruneMillis >= RETENTION_CHECK_MILLIS) {
-                val cutoff = sample.timeMillis - RETENTION_MILLIS
-                services.locations.pruneBefore(cutoff)
-                services.trips.deleteOlderThan(cutoff)
-                lastRetentionPruneMillis = sample.timeMillis
-            }
-            if (getSharedPreferences(PREFERENCES, MODE_PRIVATE).getBoolean(AUTO_TRIPS, true) &&
-                sample.timeMillis - lastTripRebuildMillis >= TRIP_REBUILD_INTERVAL_MILLIS
-            ) {
-                services.trips.rebuildFrom(sinceMillis = sample.timeMillis - TRIP_LOOKBACK_MILLIS)
-                lastTripRebuildMillis = sample.timeMillis
-            }
-            services.health.recordFix(sample.timeMillis)
+        if (loc.hasSpeed() && loc.speed >= VEHICLE_MOTION_SPEED_MPS) {
+            lastSpeedMotionAt = android.os.SystemClock.elapsedRealtime()
+            if (motionMode != true) startUpdates()
         }
+        locationQueue.trySend(sample)
     }
+
+    private suspend fun processLocation(sample: LocationSample) {
+        val services = RovynServiceLocator.get(this)
+        // Persist first so a newly received point is immediately visible on the live event stream.
+        services.locations.record(sample)
+        recordGeofenceObservation(services.security, sample)
+        if (sample.timeMillis - lastRetentionPruneMillis >= RETENTION_CHECK_MILLIS) {
+            val cutoff = sample.timeMillis - RETENTION_MILLIS
+            services.security.deleteOldEvents(cutoff)
+            services.locations.pruneBefore(cutoff)
+            services.trips.deleteOlderThan(cutoff)
+            lastRetentionPruneMillis = sample.timeMillis
+        }
+        if (getSharedPreferences(PREFERENCES, MODE_PRIVATE).getBoolean(AUTO_TRIPS, true) &&
+            lastTripRebuildMillis == 0L
+        ) {
+            lastTripRebuildMillis = sample.timeMillis
+        } else if (getSharedPreferences(PREFERENCES, MODE_PRIVATE).getBoolean(AUTO_TRIPS, true) &&
+            sample.timeMillis - lastTripRebuildMillis >= TRIP_REBUILD_INTERVAL_MILLIS
+        ) {
+            lastTripRebuildMillis = sample.timeMillis
+            scope.launch {
+                var retryMillis = TRIP_REBUILD_RETRY_INITIAL_MILLIS
+                while (isActive) {
+                    try {
+                        services.trips.rebuildFrom(sinceMillis = sample.timeMillis - TRIP_LOOKBACK_MILLIS)
+                        break
+                    } catch (_: Exception) {
+                        kotlinx.coroutines.delay(retryMillis)
+                        retryMillis = (retryMillis * 2).coerceAtMost(TRIP_REBUILD_RETRY_MAX_MILLIS)
+                    }
+                }
+            }
+        }
+        services.health.recordFix(sample.timeMillis)
+    }
+
+    private fun ensureMotionSensor() {
+        if (!::sensorManager.isInitialized) sensorManager = getSystemService(SensorManager::class.java)
+        if (motionSensor == null) {
+            motionSensor = sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+            accelerometerFallback = motionSensor == null
+            if (accelerometerFallback) motionSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            motionSensor?.let { sensorManager.registerListener(motionListener, it, SensorManager.SENSOR_DELAY_NORMAL, android.os.Handler(Looper.getMainLooper())) }
+            significantMotionSensor = sensorManager.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION)
+        }
+        armSignificantMotionSensor()
+    }
+
+    private fun armSignificantMotionSensor() {
+        val sensor = significantMotionSensor ?: return
+        if (::sensorManager.isInitialized) runCatching { sensorManager.requestTriggerSensor(significantMotionListener, sensor) }
+    }
+
+    private fun isMotionLikely(): Boolean = android.os.SystemClock.elapsedRealtime() < motionLikelyUntil
+    private fun shouldUseLiveInterval(): Boolean = isMotionLikely() ||
+        android.os.SystemClock.elapsedRealtime() - lastSpeedMotionAt < MOTION_HOLD_MILLIS
 
     @SuppressLint("MissingPermission")
     private fun startFallbackLocationUpdates() {
@@ -209,6 +321,11 @@ class LocationTrackingService : Service() {
             getSystemService(LocationManager::class.java)?.removeUpdates(listener)
         }
         fallbackListener = null
+        locationQueue.close()
+        if (::sensorManager.isInitialized) {
+            sensorManager.unregisterListener(motionListener)
+            significantMotionSensor?.let { sensorManager.cancelTriggerSensor(significantMotionListener, it) }
+        }
         scope.cancel()
         super.onDestroy()
     }
@@ -261,10 +378,20 @@ class LocationTrackingService : Service() {
         const val AUDIO_RATE = 16_000
         const val AUDIO_FRAME_BYTES = 640
         const val INTERVAL_MILLIS = 5_000L
+        const val LIVE_INTERVAL_MILLIS = 1_000L
+        const val LIVE_MIN_INTERVAL_MILLIS = 500L
+        const val LOCATION_WRITE_RETRY_INITIAL_MILLIS = 250L
+        const val LOCATION_WRITE_RETRY_MAX_MILLIS = 30_000L
+        const val TRIP_REBUILD_RETRY_INITIAL_MILLIS = 1_000L
+        const val TRIP_REBUILD_RETRY_MAX_MILLIS = 30_000L
         const val MIN_INTERVAL_MILLIS = 2_000L
         const val FALLBACK_INTERVAL_MILLIS = 10_000L
         const val TRIP_LOOKBACK_MILLIS = 4 * 60 * 60 * 1000L
         const val TRIP_REBUILD_INTERVAL_MILLIS = 60_000L
+        const val MOTION_ACCELERATION_THRESHOLD = 0.75f
+        const val MOTION_REQUIRED_SAMPLES = 4
+        const val MOTION_HOLD_MILLIS = 90_000L
+        const val VEHICLE_MOTION_SPEED_MPS = 1.2f
         const val PREFERENCES = "rovyn_tracking"
         const val VEHICLE_NAME = "vehicle_name"
         const val TRACKING_PROFILE = "profile"

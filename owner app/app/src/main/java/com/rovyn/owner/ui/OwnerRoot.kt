@@ -35,6 +35,7 @@ import com.rovyn.owner.data.OwnerTab
 import com.rovyn.owner.ui.theme.rovynPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
 
 @Composable
 fun OwnerRoot(state: OwnerAppState, modifier: Modifier = Modifier) {
@@ -82,15 +83,41 @@ fun OwnerRoot(state: OwnerAppState, modifier: Modifier = Modifier) {
 
     LaunchedEffect(Unit) {
         state.attach(context)
-        if (state.paired) state.refreshTelemetry(silent = true)
-        var retryMillis = 15_000L
+        launch { state.collectLiveLocation() }
+        launch {
+            while (isActive) {
+                delay(1_000L)
+                val fixTime = state.locationTimeMillis ?: continue
+                state.lastSyncSeconds = ((System.currentTimeMillis() - fixTime).coerceAtLeast(0L) / 1000L).toInt()
+            }
+        }
+        var retryMillis = 5_000L
+        var nextSnapshotSyncAt = System.currentTimeMillis() + retryMillis
+        var streamWasConnected = false
         while (true) {
-            val jitter = (retryMillis * 0.1).toLong().coerceAtLeast(250L)
-            delay(retryMillis + kotlin.random.Random.nextLong(-jitter, jitter + 1))
-            if (state.paired) {
-                state.refreshTelemetry(silent = true)
-                retryMillis = if (state.connected) 15_000L else (retryMillis * 2).coerceAtMost(5 * 60_000L)
-            } else retryMillis = 30_000L
+            delay(1_000L)
+            if (state.liveConnected) {
+                if (!streamWasConnected) {
+                    streamWasConnected = true
+                    nextSnapshotSyncAt = System.currentTimeMillis() + 60_000L
+                }
+                continue
+            }
+            if (streamWasConnected) {
+                streamWasConnected = false
+                retryMillis = 5_000L
+                nextSnapshotSyncAt = System.currentTimeMillis() + retryMillis
+            }
+            if (state.paired && System.currentTimeMillis() >= nextSnapshotSyncAt) {
+                val jitter = (retryMillis * 0.1).toLong().coerceAtLeast(250L)
+                nextSnapshotSyncAt = System.currentTimeMillis() + retryMillis + kotlin.random.Random.nextLong(-jitter, jitter + 1)
+                launch { state.refreshTelemetry(silent = true) }
+                retryMillis = when {
+                    state.snapshotSyncFailed || state.connectionError != null -> (retryMillis * 2).coerceAtMost(60_000L)
+                    state.connected -> 15_000L
+                    else -> (retryMillis * 2).coerceAtMost(60_000L)
+                }
+            } else if (!state.paired) nextSnapshotSyncAt = System.currentTimeMillis() + 5_000L
         }
     }
 

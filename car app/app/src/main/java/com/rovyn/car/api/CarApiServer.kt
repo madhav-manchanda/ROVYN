@@ -7,6 +7,7 @@ import com.rovyn.car.data.db.TrustedOwnerDao
 import com.rovyn.car.platform.DeviceHealth
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.HttpHeaders
 import io.ktor.server.application.call
 import io.ktor.server.netty.Netty
 import io.ktor.server.engine.embeddedServer
@@ -14,6 +15,7 @@ import io.ktor.server.engine.applicationEngineEnvironment
 import io.ktor.server.engine.sslConnector
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.respondText
+import io.ktor.server.response.respondTextWriter
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
@@ -24,6 +26,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -154,20 +160,57 @@ class CarApiServer(context: Context) {
                             return@get
                         }
                         lastAuthenticatedOwnerRequestMillis = now
-                        val point = services.database.locationDao().latestOnce()
-                        val trips = services.database.tripDao().latestTrips()
-                        val tripSpeeds = trips.associate { trip ->
-                            trip.startTimeMillis to services.database.tripDao().points(trip.startTimeMillis)
-                                .mapNotNull { it.speedMps?.takeIf { speed -> speed.isFinite() && speed >= 0.0 } }
-                                .minOrNull()?.toDouble()
-                        }
-                        val fences = services.security.fences()
-                        val events = services.security.recentEvents()
-                        val trackingPrefs = appContext.getSharedPreferences(com.rovyn.car.platform.LocationTrackingService.PREFERENCES, Context.MODE_PRIVATE)
-                        val payload = snapshotJson(point, trips, tripSpeeds, services.health.snapshot(), fences, events,
-                            trackingPrefs.getString(com.rovyn.car.platform.LocationTrackingService.TRACKING_PROFILE, "Parked") ?: "Parked",
-                            trackingPrefs.getBoolean(com.rovyn.car.platform.LocationTrackingService.AUTO_TRIPS, true))
+                        val payload = currentSnapshotPayload()
                         call.respondText(payload.toString(), ContentType.Application.Json, HttpStatusCode.OK)
+                    }
+
+                    get("/v1/live/location") {
+                        val owner = services.trustedOwners.byKeyId(call.request.headers[RequestAuth.HEADER_KEY_ID].orEmpty())
+                        if (owner == null || !authenticate(owner, call, "GET", "/v1/live/location", ByteArray(0))) {
+                            call.respondText("{\"error\":\"authentication failed\"}", ContentType.Application.Json, HttpStatusCode.Unauthorized)
+                            return@get
+                        }
+                        call.response.headers.append(HttpHeaders.CacheControl, "no-cache, no-transform")
+                        call.response.headers.append("X-Accel-Buffering", "no")
+                        call.respondTextWriter(ContentType.Text.EventStream, HttpStatusCode.OK) {
+                            write(": connected\n\n")
+                            flush()
+                            val fixes = services.database.locationDao().latest()
+                            var lastSent = Long.MIN_VALUE
+                            var lastHeartbeat = System.currentTimeMillis()
+                            var lastSnapshotSent = 0L
+                            while (true) {
+                                // Long-lived streams remain authorized only while the device is trusted.
+                                if (services.trustedOwners.byKeyId(owner.keyId) == null) break
+                                val point = withTimeoutOrNull(10_000L) { fixes.first { it != null && it.timeMillis != lastSent } }
+                                if (point != null && point.timeMillis != lastSent) {
+                                    val payload = JSONObject().apply {
+                                        put("latitude", point.latitude)
+                                        put("longitude", point.longitude)
+                                        put("accuracyMeters", point.accuracyMeters.toDouble())
+                                        put("timeMillis", point.timeMillis)
+                                        put("speedMps", point.speedMps ?: JSONObject.NULL)
+                                        put("altitudeMeters", point.altitudeMeters ?: JSONObject.NULL)
+                                    }
+                                    write("event: location\ndata: $payload\n\n")
+                                    flush()
+                                    lastSent = point.timeMillis
+                                    lastAuthenticatedOwnerRequestMillis = System.currentTimeMillis()
+                                }
+                                val now = System.currentTimeMillis()
+                                if (now - lastSnapshotSent >= LIVE_SNAPSHOT_INTERVAL_MILLIS) {
+                                    val snapshot = currentSnapshotPayload()
+                                    write("event: snapshot\ndata: $snapshot\n\n")
+                                    flush()
+                                    lastSnapshotSent = now
+                                } else if (now - lastHeartbeat >= 10_000L) {
+                                    write(": keepalive\n\n")
+                                    flush()
+                                    lastHeartbeat = System.currentTimeMillis()
+                                    lastAuthenticatedOwnerRequestMillis = lastHeartbeat
+                                }
+                            }
+                        }
                     }
 
                     get("/v1/trips/{start}/route") {
@@ -438,6 +481,20 @@ class CarApiServer(context: Context) {
         return accepted
     }
 
+    private suspend fun currentSnapshotPayload(): JSONObject {
+        val point = services.database.locationDao().latestOnce()
+        val trips = services.database.tripDao().latestTrips()
+        val tripSpeeds = if (trips.isEmpty()) emptyMap() else
+            services.database.tripDao().minimumSpeeds(trips.map { it.startTimeMillis })
+                .associate { it.tripStartMillis to it.minSpeedMps }
+        val fences = services.security.fences()
+        val events = services.security.recentEvents()
+        val trackingPrefs = appContext.getSharedPreferences(com.rovyn.car.platform.LocationTrackingService.PREFERENCES, Context.MODE_PRIVATE)
+        return snapshotJson(point, trips, tripSpeeds, services.health.snapshot(), fences, events,
+            trackingPrefs.getString(com.rovyn.car.platform.LocationTrackingService.TRACKING_PROFILE, "Parked") ?: "Parked",
+            trackingPrefs.getBoolean(com.rovyn.car.platform.LocationTrackingService.AUTO_TRIPS, true))
+    }
+
     private fun snapshotJson(point: com.rovyn.car.data.db.LocationPointEntity?, trips: List<com.rovyn.car.data.db.TripEntity>, tripSpeeds: Map<Long, Double?>, health: DeviceHealth,
                              fences: List<com.rovyn.car.data.db.GeofenceEntity>, events: List<com.rovyn.car.data.db.SecurityEventEntity>, profile: String, autoTrips: Boolean) = JSONObject().apply {
         put("version", 1)
@@ -497,6 +554,7 @@ class CarApiServer(context: Context) {
 
     companion object {
         private const val MAX_BODY_BYTES = 8 * 1024
+        private const val LIVE_SNAPSHOT_INTERVAL_MILLIS = 30_000L
         private const val OWNER_ACTIVE_WINDOW_MILLIS = 45_000L
         private const val AUDIO_CONSENT_PREFS = "rovyn_audio_consent"
         private const val KEY_AUDIO_ALLOWED_OWNER_IDS = "allowed_owner_ids"

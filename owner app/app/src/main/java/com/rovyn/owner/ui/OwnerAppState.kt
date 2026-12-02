@@ -20,8 +20,10 @@ import com.rovyn.owner.data.Driver
 import android.content.Context
 import com.rovyn.owner.data.OwnerPairingClient
 import com.rovyn.owner.data.OwnerVehicleSnapshot
+import com.rovyn.owner.data.LiveLocationFix
 import java.util.Locale
 import java.util.Calendar
+import kotlinx.coroutines.flow.collect
 import kotlin.math.roundToInt
 
 enum class TripFilter(val label: String) {
@@ -43,6 +45,8 @@ class OwnerAppState {
     var useMetric by mutableStateOf(true)
     var lastSyncSeconds by mutableIntStateOf(0)
     var refreshing by mutableStateOf(false)
+    var snapshotSyncFailed by mutableStateOf(false)
+    private var telemetryRequestActive = false
     var commandInProgress by mutableStateOf(false)
     var locationRefreshInProgress by mutableStateOf(false)
     var commandState by mutableStateOf(CommandState.Ready)
@@ -59,6 +63,7 @@ class OwnerAppState {
     var drivers by mutableStateOf(emptyList<Driver>())
     var paired by mutableStateOf(false)
     var connected by mutableStateOf(false)
+    var liveConnected by mutableStateOf(false)
     var vehicleName by mutableStateOf("My vehicle")
     var connectionError by mutableStateOf<String?>(null)
     var pairingAddress by mutableStateOf("")
@@ -172,7 +177,7 @@ class OwnerAppState {
         }
 
     val connectionLabel: String
-        get() = when { connected -> "Connected"; paired -> "Offline"; else -> "Not paired" }
+        get() = when { liveConnected -> "Live"; connected -> "Connected"; paired -> "Offline"; else -> "Not paired" }
 
     suspend fun attach(context: Context) {
         val client = pairingClient ?: OwnerPairingClient(context).also { pairingClient = it }
@@ -226,8 +231,9 @@ class OwnerAppState {
     }
 
     suspend fun refreshTelemetry(silent: Boolean = false) {
-        if (refreshing) return
-        refreshing = true
+        if (telemetryRequestActive) return
+        telemetryRequestActive = true
+        if (!silent) refreshing = true
         try {
             if (!paired) {
                 connected = false
@@ -235,14 +241,65 @@ class OwnerAppState {
             } else {
                 val snapshot = pairingClient?.refresh() ?: error("Pairing is unavailable")
                 applySnapshot(snapshot)
+                snapshotSyncFailed = false
                 connectionError = null
                 if (!silent) feedback = "Vehicle data refreshed"
             }
         } catch (error: Exception) {
+            snapshotSyncFailed = true
             connected = false
             connectionError = error.message ?: "connection failed"
             if (!silent) feedback = "Vehicle is offline: ${connectionError}"
-        } finally { refreshing = false }
+        } finally {
+            telemetryRequestActive = false
+            if (!silent) refreshing = false
+        }
+    }
+
+    suspend fun collectLiveLocation() {
+        while (kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]?.isActive == true) {
+            try {
+                val client = pairingClient
+                if (!paired || client == null) {
+                    liveConnected = false
+                    kotlinx.coroutines.delay(2_000L)
+                    continue
+                }
+                client.liveLocationUpdates().collect { update ->
+                    liveConnected = true
+                    connected = true
+                    update.snapshot?.let {
+                        applySnapshot(it)
+                        snapshotSyncFailed = false
+                        connectionError = null
+                    }
+                    update.fix?.let(::applyLiveLocation)
+                }
+                liveConnected = false
+                kotlinx.coroutines.delay(2_000L)
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                liveConnected = false
+                throw cancel
+            } catch (error: Exception) {
+                liveConnected = false
+                if (paired) {
+                    connectionError = error.message ?: "Live location connection failed"
+                    kotlinx.coroutines.delay(2_000L)
+                }
+            }
+        }
+    }
+
+    private fun applyLiveLocation(fix: LiveLocationFix) {
+        if (fix.timeMillis < (locationTimeMillis ?: Long.MIN_VALUE)) return
+        latestLatitude = fix.latitude
+        latestLongitude = fix.longitude
+        locationAccuracy = fix.accuracyMeters
+        locationTimeMillis = fix.timeMillis
+        currentSpeedMps = fix.speedMps
+        lastSyncSeconds = ((System.currentTimeMillis() - fix.timeMillis).coerceAtLeast(0L) / 1000L).toInt()
+        lastPing = "Live · location received ${lastSyncSeconds}s ago"
+        connectionError = null
     }
 
     suspend fun loadTripRoute(trip: Trip) {
@@ -429,17 +486,21 @@ class OwnerAppState {
 
     private fun applySnapshot(snapshot: OwnerVehicleSnapshot) {
         vehicleName = snapshot.vehicleName
-        currentSpeedMps = snapshot.currentSpeedMps
         trips = snapshot.trips
-        latestLatitude = snapshot.latitude
-        latestLongitude = snapshot.longitude
-        locationAccuracy = snapshot.accuracyMeters
-        locationTimeMillis = snapshot.locationTimeMillis
+        val snapshotIsNewer = snapshot.locationTimeMillis != null && snapshot.locationTimeMillis >= (locationTimeMillis ?: Long.MIN_VALUE)
+        if (snapshotIsNewer || locationTimeMillis == null) {
+            latestLatitude = snapshot.latitude
+            latestLongitude = snapshot.longitude
+            locationAccuracy = snapshot.accuracyMeters
+            locationTimeMillis = snapshot.locationTimeMillis
+            currentSpeedMps = snapshot.currentSpeedMps
+        }
         securityEvents = snapshot.securityEvents
         geofences = snapshot.geofences
         snapshot.trackingProfile?.let { trackingProfile = it }
         snapshot.automaticTripDetection?.let { automaticTripDetection = it }
         connected = true
+        if (!liveConnected) connectionError = null
         lastSyncSeconds = ((System.currentTimeMillis() - snapshot.generatedAtMillis).coerceAtLeast(0L) / 1000L).toInt()
         lastPing = if (snapshot.locationTimeMillis == null) "Acknowledged · no GPS fix" else "Acknowledged · ${lastSyncSeconds}s ago"
         healthItems = buildList {

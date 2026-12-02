@@ -46,7 +46,7 @@ internal class RelayTlsSocketFactory(
 
     private fun wrap(host: String = "localhost", port: Int = 8443): Socket {
         val relaySocket = RelaySocket(relay)
-        relaySocket.connect(java.net.InetSocketAddress(host, port), 10_000)
+        relaySocket.connect(java.net.InetSocketAddress(host, port), 5_000)
         return delegate.createSocket(relaySocket, host, port, true)
     }
 }
@@ -82,7 +82,7 @@ private class RelaySocket(private val relay: RelayTunnel) : Socket() {
         val request = Request.Builder().url(wsUrl).apply {
             if (relay.pairCode) header("X-Rovyn-Pair-Code", relay.credential) else header("Authorization", "Bearer ${relay.credential}")
         }.build()
-        val client = OkHttpClient.Builder().readTimeout(0, TimeUnit.MILLISECONDS).pingInterval(20, TimeUnit.SECONDS).build()
+        val client = RELAY_SOCKET_CLIENT
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) { connected = true; opened.countDown() }
             override fun onMessage(webSocket: WebSocket, text: String) { /* Relay control frames are metadata, never application data. */ }
@@ -90,7 +90,10 @@ private class RelaySocket(private val relay: RelayTunnel) : Socket() {
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { connected = false; incoming.offer(closed) }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { connected = false; incoming.offer(closed); opened.countDown() }
         })
-        if (!opened.await(timeout.coerceAtLeast(1).toLong(), TimeUnit.MILLISECONDS) || !connected) throw IOException("Car App is offline or relay pairing is unavailable")
+        if (!opened.await(timeout.coerceAtLeast(1).toLong(), TimeUnit.MILLISECONDS) || !connected) {
+            webSocket?.cancel()
+            throw IOException("Car App is offline or relay pairing is unavailable")
+        }
     }
 
     override fun getInputStream(): InputStream = input
@@ -106,6 +109,14 @@ private class RelaySocket(private val relay: RelayTunnel) : Socket() {
         webSocket?.close(1000, "request complete")
         super.close()
     }
+}
+
+private val RELAY_SOCKET_CLIENT by lazy {
+    OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
+        .build()
 }
 
 private class RelayInputStream(private val queue: LinkedBlockingQueue<ByteArray>, private val closed: ByteArray, private val timeout: () -> Int) : InputStream() {

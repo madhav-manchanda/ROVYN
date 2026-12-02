@@ -13,7 +13,7 @@ data class LocationSample(
 /** Configurable, testable trip thresholds. */
 data class TripRules(
     /** Samples with a worse horizontal accuracy than this are ignored. */
-    val maxAccuracyMeters: Float = 50f,
+    val maxAccuracyMeters: Float = 35f,
     /** Speed at or above which a sample counts as moving. */
     val moveSpeedMps: Double = 2.0,
     /** Speed below which a moving segment is excluded from moving time. */
@@ -25,7 +25,11 @@ data class TripRules(
     /** Trips shorter than this distance are treated as noise and dropped. */
     val minDistanceMeters: Double = 200.0,
     /** Trips shorter than this duration are treated as noise and dropped. */
-    val minDurationMillis: Long = 120_000L
+    val minDurationMillis: Long = 120_000L,
+    /** Ignore coordinate-derived movement over a GPS gap that is too long to trust. */
+    val maxContinuousGapMillis: Long = 90_000L,
+    /** Reject GNSS jumps beyond a plausible road speed rather than inflating distance. */
+    val maxPlausibleSpeedMps: Double = 70.0
 )
 
 /**
@@ -57,10 +61,28 @@ data class DetectedTrip(
 class TripDetector(private val rules: TripRules = TripRules()) {
 
     fun detect(input: List<LocationSample>): List<DetectedTrip> {
-        val samples = input
-            .filter { it.accuracyMeters <= rules.maxAccuracyMeters }
+        val ordered = input
+            .filter {
+                it.accuracyMeters.isFinite() && it.accuracyMeters in 0.5f..rules.maxAccuracyMeters &&
+                    it.latitude.isFinite() && it.latitude in -90.0..90.0 &&
+                    it.longitude.isFinite() && it.longitude in -180.0..180.0 &&
+                    (it.speedMps == null || (it.speedMps.isFinite() && it.speedMps in 0f..rules.maxPlausibleSpeedMps.toFloat()))
+            }
             .sortedBy { it.timeMillis }
             .distinctBy { it.timeMillis }
+        val samples: List<LocationSample> = buildList {
+            for (sample in ordered) {
+                val previous = lastOrNull()
+                if (previous != null) {
+                    val gap = sample.timeMillis - previous.timeMillis
+                    if (gap in 1..rules.maxContinuousGapMillis) {
+                        val segmentSpeed = Geo.distanceMeters(previous.latitude, previous.longitude, sample.latitude, sample.longitude) / (gap / 1000.0)
+                        if (segmentSpeed > rules.maxPlausibleSpeedMps) continue
+                    }
+                }
+                add(sample)
+            }
+        }
         if (samples.size < 2) return emptyList()
 
         val speeds = DoubleArray(samples.size)
@@ -123,9 +145,17 @@ class TripDetector(private val rules: TripRules = TripRules()) {
         for (j in startIndex until endIndex) {
             val a = samples[j]
             val b = samples[j + 1]
-            distance += Geo.distanceMeters(a.latitude, a.longitude, b.latitude, b.longitude)
             val segmentMillis = b.timeMillis - a.timeMillis
-            if (speeds[j + 1] >= rules.stopSpeedMps) moving += segmentMillis
+            if (segmentMillis <= 0L || segmentMillis > rules.maxContinuousGapMillis) continue
+            val segmentDistance = Geo.distanceMeters(a.latitude, a.longitude, b.latitude, b.longitude)
+            val derivedSegmentSpeed = segmentDistance / (segmentMillis / 1000.0)
+            val reportedStopped = a.speedMps != null && b.speedMps != null &&
+                a.speedMps < rules.stopSpeedMps && b.speedMps < rules.stopSpeedMps
+            if (derivedSegmentSpeed <= rules.maxPlausibleSpeedMps &&
+                !reportedStopped &&
+                (speeds[j] >= rules.stopSpeedMps || speeds[j + 1] >= rules.stopSpeedMps || derivedSegmentSpeed >= rules.moveSpeedMps)
+            ) distance += segmentDistance
+            if (speeds[j + 1] >= rules.stopSpeedMps && speeds[j + 1] <= rules.maxPlausibleSpeedMps) moving += segmentMillis
         }
         for (j in startIndex..endIndex) maxSpeed = maxOf(maxSpeed, speeds[j])
 
@@ -147,7 +177,12 @@ class TripDetector(private val rules: TripRules = TripRules()) {
 
     private fun derivedSpeed(a: LocationSample, b: LocationSample): Double {
         val seconds = (b.timeMillis - a.timeMillis) / 1000.0
-        if (seconds <= 0.0) return 0.0
-        return Geo.distanceMeters(a.latitude, a.longitude, b.latitude, b.longitude) / seconds
+        if (seconds <= 0.0 || b.timeMillis - a.timeMillis > rules.maxContinuousGapMillis) return 0.0
+        val distance = Geo.distanceMeters(a.latitude, a.longitude, b.latitude, b.longitude)
+        // Do not interpret normal GNSS position noise as a moving vehicle when the provider
+        // omitted speed. Require displacement to exceed the combined horizontal uncertainty.
+        val noiseFloor = maxOf(8.0, (a.accuracyMeters + b.accuracyMeters) * 0.5)
+        if (distance <= noiseFloor) return 0.0
+        return distance / seconds
     }
 }
