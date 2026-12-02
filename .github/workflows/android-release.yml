@@ -132,8 +132,36 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
-          gh release create "$RELEASE_TAG" \
-            "release-apks/ROVYN-Car-${RELEASE_TAG}.apk" \
-            "release-apks/ROVYN-Owner-${RELEASE_TAG}.apk" \
-            --title "ROVYN ${RELEASE_TAG}" \
-            --generate-notes
+          notes="$(cat <<EOF
+          # ROVYN ${RELEASE_TAG}
+
+          ROVYN includes two signed Android apps that work together: a vehicle-side Car App and an Owner App.
+
+          ## What's included
+
+          - **Car App:** records supported location and trip data on the vehicle phone, and reports available device health and security information.
+          - **Owner App:** displays data received from the paired Car App, including vehicle location, trip history, route maps and playback, and current and recorded trip speed summaries.
+          - Both APKs are signed with the ROVYN release key and can be installed independently on their respective phones.
+
+          ## Downloads
+
+          - `ROVYN-Car-${RELEASE_TAG}.apk` - install on the phone kept in the vehicle.
+          - `ROVYN-Owner-${RELEASE_TAG}.apk` - install on the owner's phone.
+
+          ## Install and connect
+
+          Download each APK from **Assets** below and install it on the matching phone. Pair the Owner App with the Car App using the pairing details shown in the Car App. Location freshness and remote access depend on Car App permissions, tracking being enabled, available connectivity, and relay configuration where needed.
+
+          EOF
+          )"
+          car_apk="release-apks/ROVYN-Car-${RELEASE_TAG}.apk"
+          owner_apk="release-apks/ROVYN-Owner-${RELEASE_TAG}.apk"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release edit "$RELEASE_TAG" --title "ROVYN ${RELEASE_TAG}" --notes "$notes"
+            gh release upload "$RELEASE_TAG" "$car_apk" "$owner_apk" --clobber
+          else
+            gh release create "$RELEASE_TAG" "$car_apk" "$owner_apk" \
+              --title "ROVYN ${RELEASE_TAG}" \
+              --notes "$notes" \
+              --generate-notes
+          fi
